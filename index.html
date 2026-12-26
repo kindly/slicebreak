@@ -67,10 +67,22 @@ const isCoarse = matchMedia('(pointer: coarse)').matches;
 const FX = !isCoarse; // heavy glow effects off on phones
 function toCanvas(e) { const r = cv.getBoundingClientRect(); mouseX = (e.clientX - r.left) / r.width * W; mouseY = (e.clientY - r.top) / r.height * H; }
 function tapHud() { // the top bar is the pause button
-  if (state === 'play' && mouseY < TOP) { paused = !paused; return true; }
-  if (state === 'play' && paused) { paused = false; return true; }
+  if (state === 'play' && paused) { resume(); return true; }
+  if (state === 'play' && mouseY < TOP && !locked()) { paused = true; return true; }
   return false;
 }
+// With a mouse, resuming waits until the pointer is captured again. Browsers
+// refuse to re-capture for about a second after Esc, so clicks are ignored
+// for RELOCK_WAIT seconds after the capture is lost.
+const RELOCK_WAIT = 1.5;
+let unlockT = -99, resumeWanted = false;
+const relockWait = () => Math.max(0, RELOCK_WAIT - (time - unlockT));
+function resume() {
+  if (touchMode || !useMouse || !cv.requestPointerLock) { paused = false; return; }
+  if (relockWait() > 0) return;
+  resumeWanted = true; lockMouse();
+}
+function lockFailed() { if (resumeWanted) { resumeWanted = false; paused = false; } } // play on uncaptured
 // Mouse capture: while playing, the pointer is locked to the game and moves
 // the bat relatively, clamped to where the bat can actually go. So a trackpad
 // can never drift off the field, and with Lift, moving down responds at once.
@@ -78,15 +90,18 @@ function tapHud() { // the top bar is the pause button
 const locked = () => document.pointerLockElement === cv;
 function lockMouse() {
   if (locked() || !cv.requestPointerLock) return;
-  try { const p = cv.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+  try { const p = cv.requestPointerLock(); if (p && p.catch) p.catch(lockFailed); } catch (e) { lockFailed(); }
 }
 // will this click leave us playing? (lock in the click itself: browsers need a user gesture)
 const clickStartsPlay = () => state === 'title' || (state === 'play') || (state === 'over' && overT <= 0) ||
   (state === 'pick' && cardAt(mouseX, mouseY) >= 0);
 document.addEventListener('pointerlockchange', () => {
-  if (locked()) { mouseX = pad ? pad.x : W / 2; mouseY = pad ? pad.y : H - 52; }
-  else if (state === 'play') paused = true;
+  if (locked()) {
+    mouseX = pad ? pad.x : W / 2; mouseY = pad ? pad.y : H - 52;
+    if (resumeWanted) { resumeWanted = false; paused = false; }
+  } else { unlockT = time; if (state === 'play') paused = true; }
 });
+document.addEventListener('pointerlockerror', lockFailed);
 // no lock (refused or unsupported): at least pause when the cursor leaves the game
 cv.addEventListener('mouseleave', () => { if (state === 'play' && useMouse && !touchMode && !locked()) paused = true; });
 addEventListener('pointerdown', e => {
@@ -95,7 +110,7 @@ addEventListener('pointerdown', e => {
     if (e.target !== cv) return;
     if (!locked()) toCanvas(e);
     useMouse = true; touchMode = false;
-    if (clickStartsPlay()) lockMouse();
+    if (clickStartsPlay() && !paused) lockMouse();
     if (!tapHud()) clicked = true;
     return;
   }
@@ -142,7 +157,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true; initAudio();
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(e.code)) { useMouse = false; touchMode = false; e.preventDefault(); }
   if (e.code === 'Space' || e.code === 'Enter') { clicked = true; e.preventDefault(); }
-  if (e.code === 'KeyP' || e.code === 'Escape') { if (state === 'play') paused = !paused; }
+  if (e.code === 'KeyP' || e.code === 'Escape') { if (state === 'play') { if (paused) resume(); else paused = true; } }
   if (/^Digit[1-3]$/.test(e.code)) pickKey = +e.code.slice(5);
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
@@ -793,7 +808,8 @@ function drawPlay() {
   if (paused) {
     ctx.fillStyle = 'rgba(5,6,12,0.7)'; ctx.fillRect(0, 0, W, H);
     text('PAUSED', W / 2, H / 2, 32);
-    text(touchMode ? 'tap to resume' : 'click, P or ESC to resume', W / 2, H / 2 + 34, 12, '#9fb0ff', 'center', '500');
+    const wait = touchMode ? 0 : relockWait();
+    text(touchMode ? 'tap to resume' : wait > 0 ? 'get ready… ' + wait.toFixed(1) : 'click to resume', W / 2, H / 2 + 34, 12, wait > 0 ? '#6b7499' : '#9fb0ff', 'center', '500');
   }
 }
 
