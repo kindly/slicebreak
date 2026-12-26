@@ -36,7 +36,8 @@ const MAXS = 1200;      // paddle speed that gives the full cut angle
 const CUT = 1.1;        // radians of tilt from a full-speed slice (~63°)
 const MAX_ANGLE = 1.25; // never flatter than this from vertical (~72°)
 // The slice numbers above are fixed for the whole run: no ability changes them.
-const LIFT_RANGE = 70;  // how far up the bat can move with the Lift ability
+const LIFT_STEP = 25;   // how much higher the bat can move per level of Lift
+const liftRange = () => LIFT_STEP * ((run && run.ab.lift) || 0);
 const PUSH = 1400;      // vertical bat speed (px/s) that changes ball speed by 100%
 const PUSH_DEAD = 150;  // ignore small vertical wobble while swiping sideways
 
@@ -89,7 +90,7 @@ addEventListener('pointermove', e => {
   const r = cv.getBoundingClientRect();
   padTarget += (e.clientX - lastTX) / r.width * W * TOUCH_GAIN; lastTX = e.clientX;
   const hw = pad ? pad.w / 2 : 40; padTarget = clamp(padTarget, hw, W - hw);
-  padTargetY = clamp(padTargetY + (e.clientY - lastTY) / r.height * H, H - 52 - LIFT_RANGE, H - 52); lastTY = e.clientY;
+  padTargetY = clamp(padTargetY + (e.clientY - lastTY) / r.height * H, H - 52 - liftRange(), H - 52); lastTY = e.clientY;
   toCanvas(e);
   e.preventDefault();
 }, { passive: false });
@@ -128,7 +129,7 @@ const ABIL = {
   clean:  { name: 'Clean Cut',    max: 1,  w: 2, col: '#d0ff6f', desc: 'Hard slices don\'t use up a hit.' },
   tcut:   { name: 'Time Cut',     max: 3,  w: 3, col: '#6fd8ff', desc: 'Each hard slice adds 2s to the clock.' },
   // everything else
-  lift:   { name: 'Lift',         max: 1,  w: 4, col: '#8affa0', desc: 'Move the bat up and down. Push up into the ball to speed it up, draw back to slow it.' },
+  lift:   { name: 'Lift',         max: 3,  w: 4, col: '#8affa0', desc: 'Move the bat up and down (25px more per level). Push up into the ball to speed it up, draw back to slow it.' },
   wide:   { name: 'Long Bat',     max: 3,  w: 3, col: '#7fd1ff', desc: 'Bat 18% wider.' },
   stam:   { name: 'Stamina',      max: 3,  w: 3, col: '#ffb36f', desc: '+3 hits every level.' },
   clock:  { name: 'Clock',        max: 3,  w: 3, col: '#b0a4ff', desc: '+10s every level.' },
@@ -136,7 +137,7 @@ const ABIL = {
   chain:  { name: 'Static',       max: 3,  w: 2, col: '#e8f05f', desc: 'Breaking a brick has a 15% chance to zap another.' },
   cannon: { name: 'Bat Cannon',   max: 2,  w: 2, col: '#ff6fae', desc: 'Every bat hit fires a bolt upward.' },
   cross:  { name: 'Cross Shot',   max: 2,  w: 2, col: '#ff9cf0', desc: '+1 damage while the ball flies at a low, wide angle.' },
-  heart:  { name: 'Second Wind',  max: 99, w: 1, col: '#ff5f6d', desc: 'Gain 1 life.' },
+  heart:  { name: 'Second Wind',  max: 3,  w: 0.4, col: '#ff5f6d', desc: '+1 life now and +1 to the lives refilled after each boss.' },
 };
 
 // ---- State --------------------------------------------------------------
@@ -146,9 +147,9 @@ try { best = +localStorage.getItem('slicebreak.best') || 0; } catch (e) {}
 const lv = k => (run && run.ab[k]) || 0;
 
 function newRun() {
-  run = { depth: 0, lives: 3, score: 0, ab: {}, combo: 0 };
+  run = { depth: 0, lives: 2, maxLives: 2, score: 0, ab: {}, combo: 0 };
   pad = { x: W / 2, y: H - 52, baseY: H - 52, lastY: H - 52, pvy: 0, w: 80, h: 12, pv: 0, prevX: W / 2, kv: 0,
-          shrinkT: 0, glow: 0, ghosts: [], hist: [], peak: 0, preview: null };
+          shrinkN: 0, shrinkT: 0, frozenT: 0, glow: 0, ghosts: [], hist: [], peak: 0, preview: null };
   nextLevel();
 }
 function nextLevel() {
@@ -183,7 +184,11 @@ function gameOver() {
   if (run.score > best) { best = run.score; try { localStorage.setItem('slicebreak.best', best); } catch (e) {} }
 }
 const breakablesLeft = () => bricks.some(b => !b.dead && b.type !== 'steel');
-const padW = () => 80 * (1 + 0.18 * lv('wide')) * (pad.shrinkT > 0 ? 0.6 : 1);
+// Each boss shot takes a step off the bat; at the last step it's gone entirely.
+// One step grows back every SHRINK_BACK seconds without being hit.
+const SHRINK = [1, 0.7, 0.45, 0.2, 0], SHRINK_BACK = 2.5, FREEZE = 0.9;
+const padW = () => 80 * (1 + 0.18 * lv('wide')) * SHRINK[pad.shrinkN];
+const padGone = () => pad.shrinkN >= SHRINK.length - 1;
 const baseSpeed = () => Math.min(340 + run.depth * 6, 460);
 // The bounce is a normal mirror reflection (inc = the incoming angle, kept).
 // A slice then tilts it away from the swipe: swipe right -> bounce tilts left.
@@ -265,7 +270,7 @@ function genLevel(d) {
 
 // ---- Abilities offer ----------------------------------------------------
 function rollChoices() {
-  const pool = Object.keys(ABIL).filter(k => (k === 'heart' ? 0 : lv(k)) < ABIL[k].max);
+  const pool = Object.keys(ABIL).filter(k => lv(k) < ABIL[k].max);
   const out = [];
   while (out.length < 3 && pool.length) {
     const tot = pool.reduce((s, k) => s + ABIL[k].w, 0);
@@ -278,11 +283,15 @@ function rollChoices() {
 function levelClear() {
   run.bonus = run.depth * 100 + run.hits * 50 + Math.ceil(run.time) * 10;
   run.score += run.bonus;
+  // beating a boss refills your lives
+  run.refilled = run.depth % 5 === 0 && run.lives < run.maxLives;
+  if (run.depth % 5 === 0) run.lives = Math.max(run.lives, run.maxLives);
   state = 'pick'; choices = rollChoices(); pickT = 0.5;
   [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.12, 'triangle', 0.05), i * 80));
 }
 function takeChoice(k) {
-  if (k === 'heart') run.lives++; else run.ab[k] = lv(k) + 1;
+  if (k === 'heart') { run.lives++; run.maxLives++; }
+  run.ab[k] = lv(k) + 1;
   beep(1200, 0.1, 'triangle');
   nextLevel();
 }
@@ -415,7 +424,7 @@ function stepBall(b, dt) {
   if (b.y < TOP + b.r) { b.y = TOP + b.r; b.vy = Math.abs(b.vy); beep(260, 0.03); }
   // bat
   const padTop = Math.min(pad.y, pad.lastY), padBot = Math.max(pad.y, pad.lastY) + pad.h;
-  if (run.hits > 0 && b.vy > 0 && b.y + b.r >= padTop && b.y - b.r <= padBot &&
+  if (run.hits > 0 && !padGone() && b.vy > 0 && b.y + b.r >= padTop && b.y - b.r <= padBot &&
       b.x >= pad.x - pad.w / 2 - b.r && b.x <= pad.x + pad.w / 2 + b.r) {
     b.y = pad.y - b.r; paddleHit(b, false); return;
   }
@@ -439,9 +448,11 @@ function stepBall(b, dt) {
 }
 
 function update(dt) {
-  pad.shrinkT = Math.max(0, pad.shrinkT - dt);
+  if (pad.shrinkN && (pad.shrinkT -= dt) <= 0) { pad.shrinkN--; pad.shrinkT = SHRINK_BACK; }
   pad.w += (padW() - pad.w) * Math.min(1, dt * 10);
-  if (touchMode) pad.x = padTarget;
+  const frozen = (pad.frozenT = Math.max(0, pad.frozenT - dt)) > 0;
+  if (frozen) { padTarget = pad.x; padTargetY = pad.y; pad.kv = 0; }
+  else if (touchMode) pad.x = padTarget;
   else if (useMouse) pad.x = mouseX;
   else {
     const dir = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
@@ -453,11 +464,12 @@ function update(dt) {
   const minX = pad.w / 2, maxX = W - pad.w / 2;
   if (pad.x <= minX || pad.x >= maxX) { pad.x = clamp(pad.x, minX, maxX); pad.kv = 0; }
   pad.lastY = pad.y;
-  if (lv('lift')) {
+  if (frozen) { /* stays put */ }
+  else if (lv('lift')) {
     if (touchMode) pad.y = padTargetY;
     else if (useMouse) pad.y = mouseY;
     else pad.y += ((keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0)) * 700 * dt;
-    pad.y = clamp(pad.y, pad.baseY - LIFT_RANGE, pad.baseY);
+    pad.y = clamp(pad.y, pad.baseY - liftRange(), pad.baseY);
   } else pad.y = pad.baseY;
   pad.pvy += ((pad.y - pad.lastY) / dt - pad.pvy) * Math.min(1, dt * 20);
   const raw = (pad.x - pad.prevX) / dt; pad.prevX = pad.x;
@@ -502,15 +514,24 @@ function update(dt) {
     if (br.fireT <= 0) {
       br.fireT = Math.max(0.6, 1.8 - run.depth * 0.04);
       const sx = br.x + br.w / 2, sy = br.y + br.h, a = Math.atan2(pad.y - sy, pad.x - sx);
-      pellets.push({ x: sx, y: sy, vx: Math.cos(a) * 200, vy: Math.sin(a) * 200 });
+      // from the second boss on, some shots freeze the bat instead of shrinking it
+      const ice = run.depth >= 10 && Math.random() < Math.min(0.5, 0.2 + (run.depth - 10) * 0.02);
+      pellets.push({ x: sx, y: sy, vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, ice });
       beep(120, 0.08, 'sawtooth', 0.03);
     }
   }
   pellets = pellets.filter(p => {
     p.x += p.vx * wdt; p.y += p.vy * wdt;
-    if (p.y > pad.y - 4 && p.y < pad.y + pad.h + 4 && Math.abs(p.x - pad.x) < pad.w / 2 + 4) {
-      pad.shrinkT = 3; burst(p.x, p.y, '#c35fff', 12); beep(90, 0.15, 'sawtooth', 0.05); shake = 6;
-      popText(pad.x, pad.y - 22, 'SHRUNK', '#c35fff'); return false;
+    if (!padGone() && p.y > pad.y - 4 && p.y < pad.y + pad.h + 4 && Math.abs(p.x - pad.x) < pad.w / 2 + 4) {
+      if (p.ice) {
+        pad.frozenT = FREEZE; burst(p.x, p.y, '#9ff4ff', 14); beep(1400, 0.12, 'triangle', 0.04); shake = 4;
+        popText(pad.x, pad.y - 22, 'FROZEN', '#9ff4ff');
+      } else {
+        pad.shrinkN = Math.min(pad.shrinkN + 1, SHRINK.length - 1); pad.shrinkT = SHRINK_BACK;
+        burst(p.x, p.y, '#c35fff', 12); beep(90, 0.15, 'sawtooth', 0.05); shake = 6;
+        popText(pad.x, pad.y - 22, padGone() ? 'BAT GONE' : 'SHRUNK', '#c35fff');
+      }
+      return false;
     }
     return p.y < H + 10;
   });
@@ -620,7 +641,7 @@ function drawWorld() {
     if (netCharges > 1) text('×' + netCharges, W - 14, H - 18, 10, '#5fc8ff');
   }
   // pellets & bolts
-  for (const p of pellets) { ctx.fillStyle = '#e07bff'; ctx.shadowColor = '#c35fff'; ctx.shadowBlur = 10; ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, 7); ctx.fill(); ctx.shadowBlur = 0; }
+  for (const p of pellets) { ctx.fillStyle = p.ice ? '#dffcff' : '#e07bff'; ctx.shadowColor = p.ice ? '#5fe8ff' : '#c35fff'; ctx.shadowBlur = 10; ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, 7); ctx.fill(); ctx.shadowBlur = 0; }
   ctx.fillStyle = '#ff6fae'; for (const bo of bolts) ctx.fillRect(bo.x - 1.5, bo.y - 8, 3, 12);
   // zaps
   for (const z of zaps) {
@@ -633,7 +654,7 @@ function drawWorld() {
   if (caught) drawPath(simPath(caught.x, caught.y, cutAngle(touchMode ? pad.peak : pad.pv, 0)), 0.35);
   else if (pad.preview) drawPath(pad.preview.pts, pad.preview.life / 0.7 * 0.45);
   // Lift band
-  if (lv('lift')) { ctx.fillStyle = 'rgba(138,255,160,0.06)'; ctx.fillRect(0, pad.baseY - LIFT_RANGE, W, LIFT_RANGE + pad.h); }
+  if (lv('lift')) { ctx.fillStyle = 'rgba(138,255,160,0.06)'; ctx.fillRect(0, pad.baseY - liftRange(), W, liftRange() + pad.h); }
   // bat ghosts
   for (const g of pad.ghosts) { ctx.fillStyle = `rgba(255,111,174,${g.life * 2})`; rr(g.x - pad.w / 2, g.y, pad.w, pad.h, 6); ctx.fill(); }
   // bat
@@ -641,10 +662,17 @@ function drawWorld() {
   const hard = heat >= 1, spent = run.hits <= 0;
   ctx.save();
   ctx.shadowColor = hard ? '#ff6fae' : '#7fd1ff'; ctx.shadowBlur = 10 + pad.glow * 25;
+  if (padGone()) {
+    // bat shot away: just an outline of where it will grow back
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(195,95,255,0.6)'; ctx.lineWidth = 1.5;
+    rr(pad.x - 16, pad.y, 32, pad.h, 6); ctx.stroke(); ctx.setLineDash([]); ctx.restore();
+    text('GONE', pad.x, pad.y + pad.h / 2 + 1, 8, '#c35fff');
+  } else {
   rr(pad.x - pad.w / 2, pad.y, pad.w, pad.h, 6);
-  ctx.fillStyle = spent ? '#3a3f55' : pad.shrinkT > 0 ? '#c35fff' : hard ? '#ff6fae' : `rgb(${127 + 128 * heat | 0},${209 - 98 * heat | 0},${255 - 81 * heat | 0})`;
+  ctx.fillStyle = spent ? '#3a3f55' : pad.frozenT > 0 ? '#9ff4ff' : pad.shrinkN ? '#c35fff' : hard ? '#ff6fae' : `rgb(${127 + 128 * heat | 0},${209 - 98 * heat | 0},${255 - 81 * heat | 0})`;
   ctx.fill(); ctx.restore();
   text(spent ? 'NO HITS' : String(run.hits), pad.x, pad.y + pad.h / 2 + 1, spent ? 8 : 10, spent ? '#8a90a8' : '#0a0b16');
+  }
   // slice meter: grows from the centre toward the direction of motion
   const mw = pad.w / 2 * heat, dir = Math.sign(pad.pv);
   ctx.fillStyle = hard ? '#fff' : 'rgba(255,255,255,0.5)';
@@ -679,7 +707,11 @@ function drawHud() {
   ctx.fillStyle = '#9fb0ff'; ctx.fillRect(14, 10, 3, 12); ctx.fillRect(20, 10, 3, 12); // pause button
   text('DEPTH ' + run.depth, 32, 16, 13, '#9fb0ff', 'left');
   text(String(run.score).padStart(7, '0'), W / 2, 16, 15, '#fff');
-  for (let i = 0; i < Math.min(run.lives, 8); i++) { ctx.fillStyle = '#ff5f6d'; ctx.beginPath(); ctx.arc(W - 16 - i * 14, 16, 4.5, 0, 7); ctx.fill(); }
+  // filled = lives left, hollow = lives a boss win will refill
+  for (let i = 0; i < Math.min(Math.max(run.lives, run.maxLives), 8); i++) {
+    ctx.beginPath(); ctx.arc(W - 16 - i * 14, 16, 4.5, 0, 7);
+    if (i < run.lives) { ctx.fillStyle = '#ff5f6d'; ctx.fill(); } else { ctx.strokeStyle = '#ff5f6d'; ctx.lineWidth = 1.2; ctx.stroke(); }
+  }
   if (run.lives > 8) text('+' + (run.lives - 8), W - 16 - 8 * 14, 16, 10, '#ff5f6d');
   const tLow = run.time < 10, hLow = run.hits <= 2;
   text('TIME ' + Math.ceil(run.time), 14, 33, 11, tLow && (time * 4 | 0) % 2 ? '#ff5f6d' : tLow ? '#ffb3b8' : '#c4cbe8', 'left');
@@ -739,6 +771,7 @@ function drawPick() {
   ctx.fillStyle = 'rgba(5,6,12,0.55)'; ctx.fillRect(0, TOP, W, H - TOP);
   text('DEPTH ' + run.depth + ' CLEARED', W / 2, 120, 26);
   text('+' + run.bonus + ' bonus for hits and time left', W / 2, 152, 12, '#ffd45f', 'center', '500');
+  if (run.refilled) text('BOSS DOWN · LIVES REFILLED', W / 2, 90, 12, '#ff5f6d', 'center', '600');
   text('choose an ability', W / 2, 176, 13, '#9fb0ff', 'center', '500');
   hoverCard = cardAt(mouseX, mouseY);
   choices.forEach((k, i) => {
@@ -748,7 +781,7 @@ function drawPick() {
     rr(r.x, r.y, r.w, r.h, 10); ctx.fillStyle = hov ? '#1b1f3a' : '#12152a'; ctx.fill(); ctx.restore();
     rr(r.x, r.y, r.w, r.h, 10); ctx.strokeStyle = a.col; ctx.lineWidth = hov ? 2 : 1; ctx.stroke();
     text(String(i + 1), r.x + 22, r.y + 24, 14, a.col);
-    const have = k === 'heart' ? '' : lv(k) ? `  (${lv(k)}→${lv(k) + 1})` : '  NEW';
+    const have = lv(k) ? `  (${lv(k)}→${lv(k) + 1})` : '  NEW';
     text(a.name.toUpperCase(), r.x + 42, r.y + 24, 16, '#fff', 'left');
     ctx.font = '700 16px ui-monospace, Menlo, Consolas, monospace';
     text(have, r.x + 42 + ctx.measureText(a.name.toUpperCase()).width, r.y + 25, 11, a.col, 'left', '600');

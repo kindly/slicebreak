@@ -11,7 +11,8 @@ A roguelite brick-breaker where the only thing that matters is how you slice.
 - A fast enough swipe is a **hard slice**, which triggers many of the abilities.
 - Each level has a hit limit and a time limit. Running out of either costs a life and restarts the level.
 - After each level you pick one of three abilities. No ability changes how slicing works, so the skill you learn carries through the whole run.
-- Every 5th level is a boss.
+- Every 5th level is a boss. Its purple shots each take a chunk off the bat, and enough of them shoot the bat away completely; it grows back a step at a time. From the second boss on, some shots are icy and freeze the bat for a moment.
+- You start with 2 lives. Beating a boss refills them. The rare Second Wind ability adds a permanent extra life.
 
 ## Controls
 
