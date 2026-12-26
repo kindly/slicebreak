@@ -24,6 +24,8 @@ A roguelite brick-breaker where the only thing that matters is how you slice.
 | Move bat up/down (Lift ability) | move the mouse | drag up/down | W/S or ↑/↓ |
 | Pause | click the top bar, P or Esc | tap the top bar | P or Esc |
 
+With a mouse or trackpad, clicking into the game captures the pointer, so it can't drift off the field and the bat stops at the edges of where it can go. Press Esc (or switch windows) to get the cursor back; the game pauses.
+
 ## Running it
 
 It's a single `index.html` with no dependencies. Open it in a browser.

@@ -71,11 +71,31 @@ function tapHud() { // the top bar is the pause button
   if (state === 'play' && paused) { paused = false; return true; }
   return false;
 }
+// Mouse capture: while playing, the pointer is locked to the game and moves
+// the bat relatively, clamped to where the bat can actually go. So a trackpad
+// can never drift off the field, and with Lift, moving down responds at once.
+// Leaving the lock (Esc, switching windows) pauses.
+const locked = () => document.pointerLockElement === cv;
+function lockMouse() {
+  if (locked() || !cv.requestPointerLock) return;
+  try { const p = cv.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+// will this click leave us playing? (lock in the click itself: browsers need a user gesture)
+const clickStartsPlay = () => state === 'title' || (state === 'play') || (state === 'over' && overT <= 0) ||
+  (state === 'pick' && cardAt(mouseX, mouseY) >= 0);
+document.addEventListener('pointerlockchange', () => {
+  if (locked()) { mouseX = pad ? pad.x : W / 2; mouseY = pad ? pad.y : H - 52; }
+  else if (state === 'play') paused = true;
+});
+// no lock (refused or unsupported): at least pause when the cursor leaves the game
+cv.addEventListener('mouseleave', () => { if (state === 'play' && useMouse && !touchMode && !locked()) paused = true; });
 addEventListener('pointerdown', e => {
   initAudio();
   if (e.pointerType === 'mouse') {
     if (e.target !== cv) return;
-    toCanvas(e); useMouse = true; touchMode = false;
+    if (!locked()) toCanvas(e);
+    useMouse = true; touchMode = false;
+    if (clickStartsPlay()) lockMouse();
     if (!tapHud()) clicked = true;
     return;
   }
@@ -85,7 +105,16 @@ addEventListener('pointerdown', e => {
   e.preventDefault();
 }, { passive: false });
 addEventListener('pointermove', e => {
-  if (e.pointerType === 'mouse') { if (e.target === cv || state === 'play') { toCanvas(e); useMouse = true; touchMode = false; } return; }
+  if (e.pointerType === 'mouse') {
+    if (locked()) {
+      if (state !== 'play' || paused || !pad) return;
+      const r = cv.getBoundingClientRect();
+      mouseX = clamp(mouseX + e.movementX / r.width * W, pad.w / 2, W - pad.w / 2);
+      mouseY = clamp(mouseY + e.movementY / r.height * H, pad.baseY - liftRange(), pad.baseY);
+      useMouse = true; touchMode = false;
+    } else if (e.target === cv || state === 'play') { toCanvas(e); useMouse = true; touchMode = false; }
+    return;
+  }
   if (e.pointerId !== touchId) return;
   const r = cv.getBoundingClientRect();
   padTarget += (e.clientX - lastTX) / r.width * W * TOUCH_GAIN; lastTX = e.clientX;
@@ -854,6 +883,7 @@ function frame(now) {
   else if (state === 'over') { overT -= dt; updateFx(dt); if (clicked && overT <= 0) newRun(); }
 
   cv.style.cursor = state === 'play' && !paused ? 'none' : 'default';
+  if (locked() && (state !== 'play' || paused)) document.exitPointerLock(); // menus need a real cursor
   if (state === 'title') drawTitle();
   else if (state === 'play') drawPlay();
   else if (state === 'pick') drawPick();
