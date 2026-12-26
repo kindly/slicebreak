@@ -42,6 +42,7 @@ const liftRange = () => LIFT_STEP * ((run && run.ab.lift) || 0);
 // so there's no per-hit cap: hit as hard (or soft) as you can move.
 const PUSH = 1000;      // px/s of vertical bat speed that multiplies ball speed by e (~2.7x)
 const PUSH_DEAD = 120;  // ignore small vertical wobble while swiping sideways
+const BALL_R = 11;
 const SPEED_MAX = 3.6, SPEED_MIN = 0.4; // limits, as multiples of the level's base speed
 
 // ---- Audio --------------------------------------------------------------
@@ -219,7 +220,9 @@ function startLevel() {
   balls = [newBall()]; bolts = []; pellets = []; parts = []; texts = []; zaps = []; booms = []; spawnQ = [];
   const d = run.depth, hp = bricks.reduce((s, b) => s + (b.type === 'steel' ? 0 : b.hp), 0);
   const f = Math.max(0.75, 1.8 - 0.09 * (d - 1)), g = Math.max(0.55, 1 - 0.045 * (d - 1));
-  run.hitsMax = run.hits = Math.ceil(hp * f) + 2 + 3 * lv('stam');
+  // colour levels allow more hits, since only one colour counts at a time
+  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(2.2, 3.4 - 0.08 * (d - 1)) : f)) + 2 + 3 * lv('stam');
+  run.nextCol = colorAfter(-1);
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
   run.timerOn = false;
   pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0; pad.histY = []; pad.peakY = 0;
@@ -253,25 +256,51 @@ function cutAngle(pv, inc) {
 function simPath(x, y, ang) {
   const pts = [{ x, y }];
   let dx = Math.sin(ang), dy = -Math.cos(ang), len = 0;
-  while (y > TOP + 6 && len < 700) {
+  while (y > TOP + BALL_R && len < 700) {
     x += dx * 6; y += dy * 6; len += 6;
-    if (x < 6) { x = 6; dx = Math.abs(dx); pts.push({ x, y }); }
-    if (x > W - 6) { x = W - 6; dx = -Math.abs(dx); pts.push({ x, y }); }
+    if (x < BALL_R) { x = BALL_R; dx = Math.abs(dx); pts.push({ x, y }); }
+    if (x > W - BALL_R) { x = W - BALL_R; dx = -Math.abs(dx); pts.push({ x, y }); }
   }
   pts.push({ x, y });
   return pts;
 }
 function newBall() {
-  return { x: pad.x, y: pad.y - 7, vx: 0, vy: -1, r: 6, speed: baseSpeed(), caught: true, off: 0,
+  return { x: pad.x, y: pad.y - BALL_R - 1, vx: 0, vy: -1, r: BALL_R, color: null, speed: baseSpeed(), caught: true, off: 0,
            catchT: 0, auto: false, pierce: 0, fire: false, od: 0, trail: [], ignore: null, dead: false };
 }
 
 // ---- Level generation ---------------------------------------------------
 const ROWCOLS = ['#ff5f8f', '#ff8a5f', '#ffc35f', '#c8f05f', '#5ff0a0', '#5fd8f0', '#5f8fff', '#a77bff', '#f06fff', '#ff5f8f'];
-function mkBrick(x, y, w, h, type, row) {
-  const d = run.depth;
-  const hp = type === 'tough' ? (d >= 8 ? 3 : 2) : 1; // steel is indestructible
-  return { x, y, w, h, type, hp, max: hp, row, flash: 0, dead: false };
+// Colour levels: the ball only breaks targets of its own colour. Each colour
+// also has its own mark (dot, bar, cross, ring) so it doesn't rely on hue alone.
+const MATCH = ['#4fc3ff', '#ff9d3d', '#7dff8a', '#ff7ad9'];
+const isColorLevel = d => d % 5 === 3;
+const colorsLeft = () => MATCH.map((_, i) => i).filter(i => bricks.some(b => !b.dead && b.color === i));
+// the next colour in the cycle that still has targets
+function colorAfter(c) {
+  const left = colorsLeft();
+  return left.length ? left.find(i => i > c) ?? left[0] : null;
+}
+// Targets sit on a grid of cells. x/y/w/h is always the bounding box; anything
+// that isn't a plain brick or a circle also has its corners in pts (clockwise,
+// relative to the centre).
+const COLS = 10, ROWS = 7, CW = (W - 40) / COLS, CH = 34, GRID_TOP = TOP + 46;
+function polyPts(shape, tilt) {
+  if (shape === 'diamond') return [[0, -17], [18, 0], [0, 17], [-18, 0]];
+  if (shape === 'tri') return tilt > 0 ? [[0, -16], [19, 16], [-19, 16]] : [[-19, -16], [19, -16], [0, 16]];
+  const c = Math.cos(tilt), s = Math.sin(tilt); // tilted bar
+  return [[-21, -6], [21, -6], [21, 6], [-21, 6]].map(([x, y]) => [x * c - y * s, x * s + y * c]);
+}
+function mkBrick(r, c, type, shape, tilt) {
+  const hp = type === 'tough' ? (run.depth >= 8 ? 3 : 2) : 1; // steel is indestructible
+  const cx = 20 + (c + 0.5) * CW, cy = GRID_TOP + (r + 0.5) * CH;
+  let w = CW, h = 20, pts = null;
+  if (shape === 'circle') w = h = 33;
+  else if (shape !== 'rect') {
+    pts = polyPts(shape, tilt);
+    w = 2 * Math.max(...pts.map(p => Math.abs(p[0]))); h = 2 * Math.max(...pts.map(p => Math.abs(p[1])));
+  }
+  return { x: cx - w / 2, y: cy - h / 2, w, h, type, shape, pts, hp, max: hp, row: r, col: c, color: null, flash: 0, dead: false };
 }
 function rollType(d) {
   const r = Math.random();
@@ -283,41 +312,47 @@ function rollType(d) {
 }
 // Few bricks, scattered, so every shot has to be aimed. From depth 3,
 // indestructible steel sits under some of them so you have to angle around it.
+const SHAPE_SETS = [['rect', 'circle'], ['rect', 'bar'], ['circle', 'diamond'], ['bar', 'circle'], ['rect', 'tri'],
+                    ['rect', 'circle', 'bar', 'diamond', 'tri']];
+const rollTilt = () => pick([-1, 1]) * pick([0.35, 0.6]);
 function genLevel(d) {
   bricks = [];
-  const cols = 10, rows = 12, bw = (W - 40) / cols, bh = 18, top = TOP + 50;
-  const used = new Set();
-  const place = (r, c, t) => {
-    if (r < 0 || r >= rows + 2 || c < 0 || c >= cols || used.has(r * cols + c)) return false;
-    used.add(r * cols + c); bricks.push(mkBrick(20 + c * bw, top + r * bh, bw, bh, t, r)); return true;
+  const used = new Set(), shapes = pick(SHAPE_SETS), colored = isColorLevel(d);
+  const place = (r, c, t, shape, tilt = rollTilt()) => {
+    if (r < 0 || r >= ROWS + 1 || c < 0 || c >= COLS || used.has(r * COLS + c)) return false;
+    used.add(r * COLS + c); bricks.push(mkBrick(r, c, t, shape, tilt)); return true;
   };
   if (d % 5 === 0) {
     const hp = 6 + d;
-    bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', t: 0, fireT: 2, flash: 0, dead: false });
-    for (let c = 0; c < cols; c += 3) place(6, c, c % 2 ? 'tough' : 'norm');
-    for (let c = 1; c < cols; c += 4) place(8, c, 'steel');
+    bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, t: 0, fireT: 2, flash: 0, dead: false });
+    for (let c = 0; c < COLS; c += 3) place(3, c, c % 2 ? 'tough' : 'norm', pick(shapes));
+    for (const c of [0, 6]) place(5, c, 'steel', pick(['rect', 'circle']));
     return;
   }
-  const n = Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
+  const n = colored ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
   const count = () => bricks.filter(b => b.type !== 'steel').length;
   for (let guard = 0; count() < n && guard < 500; guard++) {
-    const r = Math.random() * rows | 0, c = Math.random() * cols | 0, t = rollType(d);
+    const r = Math.random() * ROWS | 0, c = Math.random() * COLS | 0;
+    const t = colored ? 'norm' : rollType(d), sh = pick(shapes), tilt = rollTilt();
     if (mirror) {
-      if (used.has(r * cols + c) || used.has(r * cols + 9 - c)) continue;
-      place(r, c, t); place(r, 9 - c, t);
-    } else place(r, c, t);
+      if (used.has(r * COLS + c) || used.has(r * COLS + COLS - 1 - c)) continue;
+      place(r, c, t, sh, tilt); place(r, COLS - 1 - c, t, sh, sh === 'tri' ? tilt : -tilt);
+    } else place(r, c, t, sh, tilt);
   }
-  const nSteel = d >= 3 ? Math.min(1 + Math.floor((d - 3) / 2), 7) : 0;
+  if (colored) {
+    const k = d < 13 ? 2 : d < 23 ? 3 : 4;
+    bricks.map(b => [Math.random(), b]).sort((a, b) => a[0] - b[0]).forEach(([, b], i) => { b.color = i % k; });
+  }
+  const nSteel = d >= 3 ? Math.min(1 + Math.floor((d - 3) / 2), colored ? 3 : 7) : 0;
   // Steel only shields single-hit bricks, never sits near a multi-hit brick,
   // and two steel blocks are never close enough to form a slot to thread.
-  const colOf = b => Math.round((b.x - 20) / bw);
-  const near = (r, c, test, dr, dc) => bricks.some(b => test(b) && Math.abs(b.row - r) <= dr && Math.abs(colOf(b) - c) <= dc);
+  const near = (r, c, test, dr, dc) => bricks.some(b => test(b) && Math.abs(b.row - r) <= dr && Math.abs(b.col - c) <= dc);
   for (let i = 0, placed = 0; i < 200 && placed < nSteel; i++) {
     const tgt = pick(bricks.filter(b => b.type !== 'steel' && b.type !== 'tough'));
     if (!tgt) break;
-    const r = tgt.row + 1, c = colOf(tgt);
+    const r = tgt.row + 1, c = tgt.col;
     if (near(r, c, b => b.type === 'steel', 2, 4) || near(r, c, b => b.type === 'tough', 2, 2)) continue;
-    if (place(r, c, 'steel')) placed++;
+    if (place(r, c, 'steel', pick(['rect', 'circle', 'bar']))) placed++;
   }
 }
 
@@ -390,6 +425,7 @@ function paddleHit(b, serve) {
       }
     }
   }
+  if (run.nextCol !== null) { b.color = run.nextCol; run.nextCol = colorAfter(run.nextCol); }
   if (serve) run.timerOn = true;
   else if (!(hard && lv('clean'))) run.hits--;
   if (hard && lv('tcut')) { run.time += 2 * lv('tcut'); popText(pad.x - 40, pad.y - 8, '+' + 2 * lv('tcut') + 's', '#6fd8ff', 11); }
@@ -413,25 +449,37 @@ function paddleHit(b, serve) {
   burst(b.x, pad.y, hard ? '#ff6fae' : '#9fdcff', hard ? 14 : 5, hard ? 220 : 100);
 }
 
-function circRect(b, r) {
-  const cx = clamp(b.x, r.x, r.x + r.w), cy = clamp(b.y, r.y, r.y + r.h);
-  const dx = b.x - cx, dy = b.y - cy;
-  return dx * dx + dy * dy < b.r * b.r ? { dx, dy, cx, cy } : null;
-}
-function reflect(b, h, br) {
-  let nx = h.dx, ny = h.dy, d = Math.hypot(nx, ny);
-  if (d < 1e-6) { // centre inside the brick: push out the shortest way
-    const pl = b.x - br.x, pr = br.x + br.w - b.x, pt = b.y - br.y, pb = br.y + br.h - b.y, m = Math.min(pl, pr, pt, pb);
-    if (m === pl) { nx = -1; ny = 0; b.x = br.x - b.r - 0.1; }
-    else if (m === pr) { nx = 1; ny = 0; b.x = br.x + br.w + b.r + 0.1; }
-    else if (m === pt) { nx = 0; ny = -1; b.y = br.y - b.r - 0.1; }
-    else { nx = 0; ny = 1; b.y = br.y + br.h + b.r + 0.1; }
-  } else {
-    nx /= d; ny /= d;
-    b.x = h.cx + nx * (b.r + 0.1); b.y = h.cy + ny * (b.r + 0.1);
+// Does ball b (x, y, r) touch target br? Returns the surface normal at the
+// contact, and where the ball's centre should be so it just touches.
+function hitShape(b, br) {
+  if (b.x + b.r < br.x || b.x - b.r > br.x + br.w || b.y + b.r < br.y || b.y - b.r > br.y + br.h) return null;
+  const cx = br.x + br.w / 2, cy = br.y + br.h / 2, out = b.r + 0.1;
+  if (br.shape === 'circle') {
+    const dx = b.x - cx, dy = b.y - cy, d = Math.hypot(dx, dy), R = br.w / 2;
+    if (d >= R + b.r) return null;
+    const nx = d ? dx / d : 0, ny = d ? dy / d : 1;
+    return { nx, ny, x: cx + nx * (R + out), y: cy + ny * (R + out) };
   }
-  const dot = b.vx * nx + b.vy * ny;
-  if (dot < 0) { b.vx -= 2 * dot * nx; b.vy -= 2 * dot * ny; }
+  const hw = br.w / 2, hh = br.h / 2, P = br.pts || [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+  const px = b.x - cx, py = b.y - cy;
+  let near = Infinity, qx = 0, qy = 0, deep = -Infinity, ex = 0, ey = 0;
+  for (let i = 0; i < P.length; i++) {
+    const [ax, ay] = P[i], [bx, by] = P[(i + 1) % P.length], ux = bx - ax, uy = by - ay, len = Math.hypot(ux, uy);
+    const side = ((px - ax) * uy - (py - ay) * ux) / len; // > 0 outside this edge
+    if (side > deep) { deep = side; ex = uy / len; ey = -ux / len; }
+    const t = clamp(((px - ax) * ux + (py - ay) * uy) / (len * len), 0, 1), x = ax + t * ux, y = ay + t * uy;
+    const d = Math.hypot(px - x, py - y);
+    if (d < near) { near = d; qx = x; qy = y; }
+  }
+  if (deep <= 0) return { nx: ex, ny: ey, x: b.x + ex * (out - deep), y: b.y + ey * (out - deep) }; // centre inside: leave by the nearest edge
+  if (near >= b.r) return null;
+  const nx = (px - qx) / near, ny = (py - qy) / near;
+  return { nx, ny, x: cx + qx + nx * out, y: cy + qy + ny * out };
+}
+function reflect(b, h) {
+  b.x = h.x; b.y = h.y;
+  const dot = b.vx * h.nx + b.vy * h.ny;
+  if (dot < 0) { b.vx -= 2 * dot * h.nx; b.vy -= 2 * dot * h.ny; }
 }
 function damageBrick(br, dmg, src) {
   if (br.dead) return;
@@ -464,6 +512,7 @@ function destroyBrick(br, src) {
   }
 }
 function brickColor(br) {
+  if (br.color !== null) return MATCH[br.color];
   switch (br.type) {
     case 'tough': return '#ff9d3d';
     case 'steel': return '#9aa4b8';
@@ -485,7 +534,7 @@ function fixAngle(b) {
 }
 
 function stepBall(b, dt) {
-  if (b.ignore && !circRect(b, b.ignore)) b.ignore = null;
+  if (b.ignore && !hitShape(b, b.ignore)) b.ignore = null;
   // walls
   if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx); beep(260, 0.03); }
   else if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx); beep(260, 0.03); }
@@ -505,11 +554,14 @@ function stepBall(b, dt) {
   // bricks
   for (const br of bricks) {
     if (br.dead || br === b.ignore) continue;
-    const h = circRect(b, br);
+    const h = hitShape(b, br);
     if (!h) continue;
+    if (br.color !== null && br.color !== b.color) { // wrong colour: just bounces off
+      reflect(b, h); br.wrong = 0.2; beep(150, 0.06, 'square', 0.03); break;
+    }
     const dmg = 1 + b.od + (lv('cross') && Math.abs(b.vx) > Math.abs(b.vy) ? lv('cross') : 0);
     if (b.pierce > 0 && !br.boss && br.hp <= dmg) { b.pierce--; b.ignore = br; }
-    else reflect(b, h, br);
+    else reflect(b, h);
     damageBrick(br, dmg, b);
     break;
   }
@@ -611,7 +663,7 @@ function update(dt) {
 
   bolts = bolts.filter(bo => {
     bo.y -= 720 * wdt;
-    for (const br of bricks) if (!br.dead && bo.x > br.x && bo.x < br.x + br.w && bo.y > br.y && bo.y < br.y + br.h) {
+    for (const br of bricks) if (!br.dead && hitShape({ x: bo.x, y: bo.y, r: 2 }, br)) {
       damageBrick(br, 1, null); burst(bo.x, bo.y, '#ff6fae', 4, 80); return false;
     }
     return bo.y > TOP;
@@ -626,14 +678,14 @@ function update(dt) {
     parts.push({ ring: true, x: e.x, y: e.y, r: e.r, life: 0.3, max: 0.3 });
     for (const br of bricks) {
       if (br.dead) continue;
-      const cx = clamp(e.x, br.x, br.x + br.w), cy = clamp(e.y, br.y, br.y + br.h);
-      if (Math.hypot(cx - e.x, cy - e.y) < e.r) damageBrick(br, 1, null);
+      if (hitShape(e, br)) damageBrick(br, 1, null);
     }
   }
 
-  for (const br of bricks) br.flash = Math.max(0, br.flash - dt);
+  for (const br of bricks) { br.flash = Math.max(0, br.flash - dt); br.wrong = Math.max(0, (br.wrong || 0) - dt); }
   bricks = bricks.filter(br => !br.dead);
   balls = balls.filter(b => !b.dead);
+  if (run.nextCol !== null && !colorsLeft().includes(run.nextCol)) run.nextCol = colorAfter(run.nextCol);
 
   if (!breakablesLeft()) { levelClear(); return; }
   if (!balls.length) {
@@ -684,21 +736,38 @@ function drawPath(pts, alpha) {
   pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
   ctx.stroke(); ctx.restore();
 }
+function shapePath(br, inset) {
+  const cx = br.x + br.w / 2, cy = br.y + br.h / 2;
+  if (br.shape === 'circle') { ctx.beginPath(); ctx.arc(cx, cy, br.w / 2 - inset, 0, 7); return; }
+  if (!br.pts) { rr(br.x + inset, br.y + inset, br.w - 2 * inset, br.h - 2 * inset, br.boss ? 8 : 3); return; }
+  ctx.beginPath();
+  br.pts.forEach(([x, y], i) => i ? ctx.lineTo(cx + x, cy + y) : ctx.moveTo(cx + x, cy + y));
+  ctx.closePath();
+}
+function drawMark(c, x, y, r) {
+  ctx.strokeStyle = ctx.fillStyle = 'rgba(8,10,22,0.75)'; ctx.lineWidth = 2.5; ctx.beginPath();
+  if (c === 0) { ctx.arc(x, y, r * 0.6, 0, 7); ctx.fill(); return; }
+  if (c === 3) ctx.arc(x, y, r * 0.8, 0, 7);
+  else { ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); if (c === 2) { ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); } }
+  ctx.stroke();
+}
 function drawWorld() {
   // bricks
   for (const br of bricks) {
     const col = brickColor(br);
     ctx.save();
     ctx.shadowColor = col; ctx.shadowBlur = br.boss ? 20 : FX ? 8 : 0;
-    rr(br.x + 1.5, br.y + 1.5, br.w - 3, br.h - 3, br.boss ? 8 : 3);
-    ctx.fillStyle = br.flash > 0 ? '#fff' : col;
+    const mx = br.x + br.w / 2, my = br.y + br.h / 2;
+    shapePath(br, br.pts ? 0 : 1.5);
+    ctx.fillStyle = br.flash > 0 ? '#fff' : br.wrong > 0 ? '#4a5068' : col;
     ctx.globalAlpha = br.type === 'steel' || br.boss ? 1 : 0.35 + 0.65 * (br.hp / br.max);
     ctx.fill();
     ctx.restore();
-    if (br.type === 'steel') { ctx.strokeStyle = 'rgba(20,24,36,0.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(br.x + 6, br.y + br.h - 5); ctx.lineTo(br.x + br.w - 6, br.y + 5); ctx.stroke(); }
+    if (br.type === 'steel') { ctx.strokeStyle = 'rgba(20,24,36,0.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(mx - 7, my + 4); ctx.lineTo(mx + 7, my - 4); ctx.stroke(); }
+    if (br.color !== null) drawMark(br.color, mx, my + (br.shape === 'tri' ? (br.pts.length && br.pts[0][0] ? -5 : 5) : 0), br.shape === 'bar' ? 4 : 5);
     if (br.type === 'tough') for (let i = 0; i < br.hp; i++) { ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(br.x + br.w / 2 - br.hp * 4 + i * 8 + 2, br.y + br.h / 2 - 2, 4, 4); }
     if (br.type === 'bomb') text('✸', br.x + br.w / 2, br.y + br.h / 2 + 1, 12, '#2a0008');
-    if (br.type === 'gold') { const s = (time * 2 + br.x / 100) % 1; ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(br.x + 2 + s * (br.w - 8), br.y + 3, 4, br.h - 6); }
+    if (br.type === 'gold') { const s = (time * 2 + br.x / 100) % 1; ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(mx - 11 + s * 18, my - 3, 4, 6); }
     if (br.boss) {
       const eye = clamp((pad.x - (br.x + br.w / 2)) / 200, -1, 1) * 30;
       ctx.fillStyle = '#1a0628'; rr(br.x + br.w / 2 - 40, br.y + 10, 80, 16, 8); ctx.fill();
@@ -742,9 +811,10 @@ function drawWorld() {
     text('GONE', pad.x, pad.y + pad.h / 2 + 1, 8, '#c35fff');
   } else {
   rr(pad.x - pad.w / 2, pad.y, pad.w, pad.h, 6);
-  ctx.fillStyle = spent ? '#3a3f55' : pad.frozenT > 0 ? '#9ff4ff' : pad.shrinkN ? '#c35fff' : hard ? '#ff6fae' : `rgb(${127 + 128 * heat | 0},${209 - 98 * heat | 0},${255 - 81 * heat | 0})`;
+  ctx.fillStyle = spent ? '#3a3f55' : run.nextCol !== null ? MATCH[run.nextCol] : pad.frozenT > 0 ? '#9ff4ff' : pad.shrinkN ? '#c35fff' : hard ? '#ff6fae' : `rgb(${127 + 128 * heat | 0},${209 - 98 * heat | 0},${255 - 81 * heat | 0})`;
   ctx.fill(); ctx.restore();
   text(spent ? 'NO HITS' : String(run.hits), pad.x, pad.y + pad.h / 2 + 1, spent ? 8 : 10, spent ? '#8a90a8' : '#0a0b16');
+  if (!spent && run.nextCol !== null && pad.w > 50) drawMark(run.nextCol, pad.x - pad.w / 2 + 12, pad.y + pad.h / 2, 3.5);
   }
   // slice meter: grows from the centre toward the direction of motion
   const mw = pad.w / 2 * heat, dir = Math.sign(pad.pv);
@@ -754,14 +824,16 @@ function drawWorld() {
   // balls
   for (const b of balls) {
     const sp = clamp(Math.abs(b.vx) / b.speed, 0, 1); // pinker the wider the angle
-    const tc = b.fire ? '255,140,60' : `${120 + 135 * sp | 0},${200 - 90 * sp | 0},255`;
+    const col = b.caught ? run.nextCol : b.color; // colour levels only
+    const tc = col !== null ? [1, 3, 5].map(i => parseInt(MATCH[col].slice(i, i + 2), 16)).join() : b.fire ? '255,140,60' : `${120 + 135 * sp | 0},${200 - 90 * sp | 0},255`;
     for (let i = 1; i < b.trail.length; i++) {
       const a = i / b.trail.length;
       ctx.strokeStyle = `rgba(${tc},${a * 0.6})`; ctx.lineWidth = b.r * 2 * a;
       ctx.beginPath(); ctx.moveTo(b.trail[i - 1].x, b.trail[i - 1].y); ctx.lineTo(b.trail[i].x, b.trail[i].y); ctx.stroke();
     }
     ctx.save(); ctx.shadowColor = `rgb(${tc})`; ctx.shadowBlur = 14;
-    ctx.fillStyle = b.fire ? '#ffd0a0' : '#fff'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill(); ctx.restore();
+    ctx.fillStyle = col !== null ? MATCH[col] : b.fire ? '#ffd0a0' : '#fff'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill(); ctx.restore();
+    if (col !== null) drawMark(col, b.x, b.y, 5);
     if (b.pierce > 0) { ctx.strokeStyle = '#5ff5e0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 4, 0, 7); ctx.stroke(); }
   }
   // particles
@@ -811,10 +883,14 @@ function drawPlay() {
   drawHud();
   if (banner > 0 && !paused) {
     ctx.globalAlpha = clamp(banner, 0, 1);
-    const boss = run.depth % 5 === 0;
+    const boss = run.depth % 5 === 0, colored = isColorLevel(run.depth);
     if (run.msg) text(run.msg + ' · RESTART', W / 2, H / 2, 18, '#ff5f6d');
-    text(boss ? 'BOSS' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
+    text(boss ? 'BOSS' : colored ? 'COLOUR MATCH' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
     text(run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
+    if (colored) {
+      text('the ball only breaks its own colour', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
+      text('your bat shows the colour it turns next', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
+    }
     ctx.globalAlpha = 1;
   }
   if (balls.some(b => b.caught && !b.auto)) {

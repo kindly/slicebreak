@@ -11,6 +11,8 @@ A roguelite brick-breaker where the only thing that matters is how you slice.
 - A fast enough swipe is a **hard slice**, which triggers many of the abilities.
 - Each level has a hit limit and a time limit. Running out of either costs a life and restarts the level.
 - After each level you pick one of three abilities. No ability changes how slicing works, so the skill you learn carries through the whole run.
+- Targets come in different shapes: bricks, circles, diamonds, triangles and tilted bars. The ball bounces off the real surface, so round and angled targets send it off in new directions.
+- Depths 3, 8, 13 and so on are **colour match** levels. The ball only breaks targets of its own colour. It changes colour each time it leaves your bat, and the bat shows which colour comes next. Explosions, zaps and cannon bolts ignore colour.
 - Every 5th level is a boss. Its purple shots each take a chunk off the bat, and enough of them shoot the bat away completely; it grows back a step at a time. From the second boss on, some shots are icy and freeze the bat for a moment.
 - You start with 2 lives. Beating a boss refills them.
 - The reward after a boss is better: Second Wind (a permanent extra life, only offered here) plus two abilities that each jump two levels.
