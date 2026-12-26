@@ -38,8 +38,11 @@ const MAX_ANGLE = 1.25; // never flatter than this from vertical (~72°)
 // The slice numbers above are fixed for the whole run: no ability changes them.
 const LIFT_STEP = 25;   // how much higher the bat can move per level of Lift
 const liftRange = () => LIFT_STEP * ((run && run.ab.lift) || 0);
-const PUSH = 1400;      // vertical bat speed (px/s) that changes ball speed by 100%
-const PUSH_DEAD = 150;  // ignore small vertical wobble while swiping sideways
+// Lift: ball speed is multiplied by e^(vertical bat speed / PUSH) on each hit,
+// so there's no per-hit cap: hit as hard (or soft) as you can move.
+const PUSH = 1000;      // px/s of vertical bat speed that multiplies ball speed by e (~2.7x)
+const PUSH_DEAD = 120;  // ignore small vertical wobble while swiping sideways
+const SPEED_MAX = 3.6, SPEED_MIN = 0.4; // limits, as multiples of the level's base speed
 
 // ---- Audio --------------------------------------------------------------
 let AC = null;
@@ -178,7 +181,7 @@ const ABIL = {
   clean:  { name: 'Clean Cut',    max: 1,  w: 2, col: '#d0ff6f', desc: 'Hard slices don\'t use up a hit.' },
   tcut:   { name: 'Time Cut',     max: 3,  w: 3, col: '#6fd8ff', desc: 'Each hard slice adds 2s to the clock.' },
   // everything else
-  lift:   { name: 'Lift',         max: 3,  w: 4, col: '#8affa0', desc: 'Move the bat up and down (25px more per level). Push up into the ball to speed it up, draw back to slow it.' },
+  lift:   { name: 'Lift',         max: 3,  w: 4, col: '#8affa0', desc: 'Move the bat up and down (25px more per level). Flick up into the ball to smash it faster, draw back to catch it slower. The harder, the bigger the change.' },
   wide:   { name: 'Long Bat',     max: 3,  w: 3, col: '#7fd1ff', desc: 'Bat 18% wider.' },
   stam:   { name: 'Stamina',      max: 3,  w: 3, col: '#ffb36f', desc: '+3 hits every level.' },
   clock:  { name: 'Clock',        max: 3,  w: 3, col: '#b0a4ff', desc: '+10s every level.' },
@@ -198,7 +201,7 @@ const lv = k => (run && run.ab[k]) || 0;
 function newRun() {
   run = { depth: 0, lives: 2, maxLives: 2, score: 0, ab: {}, combo: 0 };
   pad = { x: W / 2, y: H - 52, baseY: H - 52, lastY: H - 52, pvy: 0, w: 80, h: 12, pv: 0, prevX: W / 2, kv: 0,
-          shrinkN: 0, shrinkT: 0, frozenT: 0, glow: 0, ghosts: [], hist: [], peak: 0, preview: null };
+          shrinkN: 0, shrinkT: 0, frozenT: 0, glow: 0, ghosts: [], hist: [], peak: 0, histY: [], peakY: 0, preview: null };
   nextLevel();
 }
 function nextLevel() {
@@ -219,7 +222,7 @@ function startLevel() {
   run.hitsMax = run.hits = Math.ceil(hp * f) + 2 + 3 * lv('stam');
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
   run.timerOn = false;
-  pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0;
+  pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0; pad.histY = []; pad.peakY = 0;
   netCharges = lv('net'); run.combo = 0; banner = 2.2; state = 'play';
   if (locked()) { mouseX = pad.x; mouseY = pad.baseY; } // hand the virtual cursor back to the bat
 }
@@ -374,11 +377,17 @@ function paddleHit(b, serve) {
   // Ball speed is kept from hit to hit. Only Lift changes it: bat moving up
   // into the ball speeds it up, bat drawing back slows it.
   if (lv('lift')) {
-    const up = -pad.pvy, eff = Math.sign(up) * Math.max(0, Math.abs(up) - PUSH_DEAD);
+    const up = -pad.peakY, eff = Math.sign(up) * Math.max(0, Math.abs(up) - PUSH_DEAD);
     if (eff) {
-      const base = baseSpeed(), f = 1 + clamp(eff / PUSH, -0.4, 0.4);
-      b.speed = clamp(b.speed * f, base * 0.6, base * 1.8);
-      popText(pad.x + 40, pad.y - 8, f > 1 ? 'PUSH' : 'DAMPEN', f > 1 ? '#8affa0' : '#9fdcff', 11);
+      const base = baseSpeed(), before = b.speed;
+      b.speed = clamp(b.speed * Math.exp(eff / PUSH), base * SPEED_MIN, base * SPEED_MAX);
+      const f = b.speed / before, big = f > 1.8 || f < 0.55;
+      if (f > 1.01) {
+        popText(pad.x + 40, pad.y - 8, b.speed >= base * SPEED_MAX - 1 ? 'MAX!' : big ? 'SMASH' : 'PUSH', '#8affa0', big ? 15 : 11);
+        if (big) { shake = Math.max(shake, 6); beep(180, 0.12, 'square', 0.05); }
+      } else if (f < 0.99) {
+        popText(pad.x + 40, pad.y - 8, b.speed <= base * SPEED_MIN + 1 ? 'MIN' : big ? 'CATCH' : 'DAMPEN', '#9fdcff', big ? 15 : 11);
+      }
     }
   }
   if (serve) run.timerOn = true;
@@ -530,7 +539,12 @@ function update(dt) {
     else pad.y += ((keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0)) * 700 * dt;
     pad.y = clamp(pad.y, pad.baseY - liftRange(), pad.baseY);
   } else pad.y = pad.baseY;
-  pad.pvy += ((pad.y - pad.lastY) / dt - pad.pvy) * Math.min(1, dt * 20);
+  const rawY = (pad.y - pad.lastY) / dt;
+  pad.pvy += (rawY - pad.pvy) * Math.min(1, dt * 20);
+  // the Lift range is short, so a flick is over in a frame or two: use the peak of the last 100ms
+  pad.histY.push({ t: time, v: rawY });
+  while (pad.histY.length && time - pad.histY[0].t > 0.1) pad.histY.shift();
+  pad.peakY = pad.histY.reduce((m, h) => Math.abs(h.v) > Math.abs(m) ? h.v : m, 0);
   const raw = (pad.x - pad.prevX) / dt; pad.prevX = pad.x;
   pad.pv += (raw - pad.pv) * Math.min(1, dt * 20);
   // fingers slow down just before lifting, so serves use the peak speed of the last ~150ms
