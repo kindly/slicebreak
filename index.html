@@ -137,7 +137,7 @@ const ABIL = {
   chain:  { name: 'Static',       max: 3,  w: 2, col: '#e8f05f', desc: 'Breaking a brick has a 15% chance to zap another.' },
   cannon: { name: 'Bat Cannon',   max: 2,  w: 2, col: '#ff6fae', desc: 'Every bat hit fires a bolt upward.' },
   cross:  { name: 'Cross Shot',   max: 2,  w: 2, col: '#ff9cf0', desc: '+1 damage while the ball flies at a low, wide angle.' },
-  heart:  { name: 'Second Wind',  max: 3,  w: 0.4, col: '#ff5f6d', desc: '+1 life now and +1 to the lives refilled after each boss.' },
+  heart:  { name: 'Second Wind',  max: 3,  w: 0,   col: '#ff5f6d', desc: 'Boss reward only. +1 life now and +1 to the lives refilled after each boss.' },
 };
 
 // ---- State --------------------------------------------------------------
@@ -269,15 +269,22 @@ function genLevel(d) {
 }
 
 // ---- Abilities offer ----------------------------------------------------
-function rollChoices() {
-  const pool = Object.keys(ABIL).filter(k => lv(k) < ABIL[k].max);
+// After a normal level: three abilities, one level each.
+// After a boss: Second Wind (the only way to get a permanent life) plus two
+// abilities that each jump two levels.
+let gains = {};
+function rollChoices(boss) {
+  const pool = Object.keys(ABIL).filter(k => k !== 'heart' && lv(k) < ABIL[k].max);
   const out = [];
+  gains = {};
+  if (boss && lv('heart') < ABIL.heart.max) out.push('heart');
   while (out.length < 3 && pool.length) {
     const tot = pool.reduce((s, k) => s + ABIL[k].w, 0);
     let r = Math.random() * tot, i = 0;
     while ((r -= ABIL[pool[i]].w) > 0) i++;
     out.push(pool.splice(i, 1)[0]);
   }
+  for (const k of out) gains[k] = k === 'heart' ? 1 : Math.min(boss ? 2 : 1, ABIL[k].max - lv(k));
   return out;
 }
 function levelClear() {
@@ -286,12 +293,13 @@ function levelClear() {
   // beating a boss refills your lives
   run.refilled = run.depth % 5 === 0 && run.lives < run.maxLives;
   if (run.depth % 5 === 0) run.lives = Math.max(run.lives, run.maxLives);
-  state = 'pick'; choices = rollChoices(); pickT = 0.5;
+  run.bossPick = run.depth % 5 === 0;
+  state = 'pick'; choices = rollChoices(run.bossPick); pickT = 0.5;
   [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.12, 'triangle', 0.05), i * 80));
 }
 function takeChoice(k) {
   if (k === 'heart') { run.lives++; run.maxLives++; }
-  run.ab[k] = lv(k) + 1;
+  run.ab[k] = lv(k) + (gains[k] || 1);
   beep(1200, 0.1, 'triangle');
   nextLevel();
 }
@@ -772,7 +780,8 @@ function drawPick() {
   text('DEPTH ' + run.depth + ' CLEARED', W / 2, 120, 26);
   text('+' + run.bonus + ' bonus for hits and time left', W / 2, 152, 12, '#ffd45f', 'center', '500');
   if (run.refilled) text('BOSS DOWN · LIVES REFILLED', W / 2, 90, 12, '#ff5f6d', 'center', '600');
-  text('choose an ability', W / 2, 176, 13, '#9fb0ff', 'center', '500');
+  if (run.bossPick) text('BOSS REWARD · upgrades jump 2 levels', W / 2, 176, 13, '#ffd45f', 'center', '700');
+  else text('choose an ability', W / 2, 176, 13, '#9fb0ff', 'center', '500');
   hoverCard = cardAt(mouseX, mouseY);
   choices.forEach((k, i) => {
     const r = cardRect(i), a = ABIL[k];
@@ -781,7 +790,7 @@ function drawPick() {
     rr(r.x, r.y, r.w, r.h, 10); ctx.fillStyle = hov ? '#1b1f3a' : '#12152a'; ctx.fill(); ctx.restore();
     rr(r.x, r.y, r.w, r.h, 10); ctx.strokeStyle = a.col; ctx.lineWidth = hov ? 2 : 1; ctx.stroke();
     text(String(i + 1), r.x + 22, r.y + 24, 14, a.col);
-    const have = lv(k) ? `  (${lv(k)}→${lv(k) + 1})` : '  NEW';
+    const g = gains[k] || 1, have = lv(k) ? `  (${lv(k)}→${lv(k) + g})` : g > 1 ? `  NEW ×${g}` : '  NEW';
     text(a.name.toUpperCase(), r.x + 42, r.y + 24, 16, '#fff', 'left');
     ctx.font = '700 16px ui-monospace, Menlo, Consolas, monospace';
     text(have, r.x + 42 + ctx.measureText(a.name.toUpperCase()).width, r.y + 25, 11, a.col, 'left', '600');
