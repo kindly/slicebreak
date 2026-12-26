@@ -1,0 +1,31 @@
+# Slicebreak
+
+A roguelite brick-breaker where the only thing that matters is how you slice.
+
+**Play it:** https://kindly.github.io/slicebreak/
+
+## How it plays
+
+- The ball bounces off the bat like a mirror. Where it lands on the bat doesn't matter.
+- Swipe the bat sideways as the ball lands to slice it. The bounce tilts away from your swipe, and a faster swipe tilts it more.
+- A fast enough swipe is a **hard slice**, which triggers many of the abilities.
+- Each level has a hit limit and a time limit. Running out of either costs a life and restarts the level.
+- After each level you pick one of three abilities. No ability changes how slicing works, so the skill you learn carries through the whole run.
+- Every 5th level is a boss.
+
+## Controls
+
+| | Mouse | Touch | Keyboard |
+|---|---|---|---|
+| Move bat | move the mouse | drag anywhere | A/D or ←/→ (Shift = faster) |
+| Serve | click | lift your finger | Space |
+| Move bat up/down (Lift ability) | move the mouse | drag up/down | W/S or ↑/↓ |
+| Pause | click the top bar, P or Esc | tap the top bar | P or Esc |
+
+## Running it
+
+It's a single `index.html` with no dependencies. Open it in a browser.
+
+## Tuning
+
+The constants at the top of the script set how slicing feels (`HARD`, `MAXS`, `CUT`, `MAX_ANGLE`). The difficulty ramp is in `startLevel`: `f` sets hits per brick and `g` scales the seconds allowed per hit.
