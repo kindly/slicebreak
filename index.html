@@ -122,8 +122,13 @@ addEventListener('pointerdown', e => {
 addEventListener('pointermove', e => {
   if (e.pointerType === 'mouse') {
     if (locked()) {
-      if (state !== 'play' || paused || !pad) return;
+      if (paused || !pad) return;
       const r = cv.getBoundingClientRect();
+      if (state !== 'play') { // menus keep the capture and use a virtual cursor instead
+        mouseX = clamp(mouseX + e.movementX / r.width * W, 0, W);
+        mouseY = clamp(mouseY + e.movementY / r.height * H, 0, H);
+        return;
+      }
       mouseX = clamp(mouseX + e.movementX / r.width * W, pad.w / 2, W - pad.w / 2);
       mouseY = clamp(mouseY + e.movementY / r.height * H, pad.baseY - liftRange(), pad.baseY);
       useMouse = true; touchMode = false;
@@ -216,6 +221,7 @@ function startLevel() {
   run.timerOn = false;
   pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0;
   netCharges = lv('net'); run.combo = 0; banner = 2.2; state = 'play';
+  if (locked()) { mouseX = pad.x; mouseY = pad.baseY; } // hand the virtual cursor back to the bat
 }
 function failLevel(msg) {
   run.lives--; shake = 12; beep(110, 0.45, 'sawtooth', 0.06);
@@ -339,6 +345,7 @@ function levelClear() {
   if (run.depth % 5 === 0) run.lives = Math.max(run.lives, run.maxLives);
   run.bossPick = run.depth % 5 === 0;
   state = 'pick'; choices = rollChoices(run.bossPick); pickT = 0.5;
+  if (locked()) { mouseX = W / 2; mouseY = cardRect(0).y - 20; } // virtual cursor starts just above the cards
   [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.12, 'triangle', 0.05), i * 80));
 }
 function takeChoice(k) {
@@ -889,6 +896,14 @@ function drawOver() {
   if (overT <= 0) text(isCoarse ? 'TAP TO TRY AGAIN' : 'CLICK TO TRY AGAIN', W / 2, 600, 14, '#fff');
 }
 
+// Virtual cursor for menus while the real pointer is captured.
+function drawCursor() {
+  const x = mouseX, y = mouseY;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 17); ctx.lineTo(x + 4.5, y + 13);
+  ctx.lineTo(x + 8, y + 20); ctx.lineTo(x + 10.5, y + 19); ctx.lineTo(x + 7.5, y + 12); ctx.lineTo(x + 13, y + 12); ctx.closePath();
+  ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#0a0b16'; ctx.lineWidth = 1.5; ctx.stroke();
+}
+
 // ---- Main loop ----------------------------------------------------------
 let last = performance.now();
 function frame(now) {
@@ -899,11 +914,12 @@ function frame(now) {
   else if (state === 'over') { overT -= dt; updateFx(dt); if (clicked && overT <= 0) newRun(); }
 
   cv.style.cursor = state === 'play' && !paused ? 'none' : 'default';
-  if (locked() && (state !== 'play' || paused)) document.exitPointerLock(); // menus need a real cursor
+  if (locked() && paused) document.exitPointerLock(); // pausing hands the real cursor back
   if (state === 'title') drawTitle();
   else if (state === 'play') drawPlay();
   else if (state === 'pick') drawPick();
   else drawOver();
+  if (locked() && state !== 'play') drawCursor();
   clicked = false; pickKey = 0;
   requestAnimationFrame(frame);
 }
