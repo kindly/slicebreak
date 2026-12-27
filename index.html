@@ -254,11 +254,12 @@ function startLevel() {
   // from depth 20 normal levels keep tightening, to about two thirds by depth 40
   const late = isNormal(d) ? 1 - 0.017 * clamp(d - 20, 0, 20) : 1;
   run.hitsMax = run.hits = Math.ceil(run.hitsMax * late);
-  if (d === FINAL) run.hitsMax = run.hits = 48 + 3 * lv('stam');
+  run.duel = d === FINAL ? newDuel() : null;
   run.clock = 0; moveBricks();
   run.nextCol = colorAfter(-1);
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
   if (d % 5 === 0) run.timeMax = run.time += 12;
+  if (run.duel) { run.hitsMax = run.hits = 1; }
   if (isColorLevel(d)) run.timeMax = run.time += colorCount(d) > 3 ? 35 : 10;
   if (isSpeedLevel(d)) run.timeMax = run.time += Math.max(20, 40 - 10 * speedStage(d)); // slow balls take their time
   run.timerOn = false;
@@ -388,11 +389,12 @@ function genLevel(d) {
     if (r < 0 || r >= ROWS + 1 || c < 0 || c >= COLS || used.has(r * COLS + c)) return false;
     used.add(r * COLS + c); bricks.push(mkBrick(r, c, t, shape, tilt)); return true;
   };
+  if (d === FINAL) return; // the duel is played on an empty court
   if (d % 5 === 0) {
-    const final = d === FINAL, hp = final ? 42 : Math.round(7 + 0.5 * d);
-    bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, need: null, mv: null, shut: null, final, phase: 1, t: 0, fireT: 2, flash: 0, dead: false });
+    const hp = Math.round(7 + 0.5 * d);
+    bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, need: null, mv: null, shut: null, t: 0, fireT: 2, flash: 0, dead: false });
     for (let c = 0; c < COLS; c += 3) place(3, c, c % 2 ? 'tough' : 'norm', rollShape());
-    if (!final) for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
+    for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
     return;
   }
   const n = speedy ? Math.min(4 + 3 * speedStage(d), 16) : special ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
@@ -462,7 +464,7 @@ function rollChoices(boss) {
 }
 function levelClear() {
   const won = run.depth === FINAL && !run.won;
-  run.bonus = run.depth * 100 + run.hits * 50 + Math.ceil(run.time) * 10;
+  run.bonus = run.duel ? 5000 + 1000 * (run.duel.you - run.duel.foe) : run.depth * 100 + run.hits * 50 + Math.ceil(run.time) * 10;
   run.score += run.bonus;
   // beating a boss refills your lives
   run.refilled = run.depth % 5 === 0 && run.lives < run.maxLives;
@@ -506,16 +508,18 @@ function paddleHit(b, serve) {
   const pv = serve ? pad.peak : pad.pv;
   const hard = Math.abs(pv) >= HARD;
   const ang = cutAngle(pv, serve ? 0 : Math.atan2(b.vx, Math.abs(b.vy) || 1));
+  // In the duel your bat soaks up most of a smash, so pace has to come from you.
+  if (run.duel && !serve) b.speed = baseSpeed() * (1 + (b.speed / baseSpeed() - 1) * 0.25);
   // Ball speed is kept from hit to hit. Only Lift changes it: bat moving up
   // into the ball speeds it up, bat drawing back slows it.
   if (lv('lift')) {
     const up = -pad.peakY, eff = Math.sign(up) * Math.max(0, Math.abs(up) - PUSH_DEAD);
     if (eff) {
       const base = baseSpeed(), before = b.speed;
-      b.speed = clamp(b.speed * Math.exp(eff / PUSH), base * SPEED_MIN, base * SPEED_MAX);
+      b.speed = clamp(b.speed * Math.exp(eff / PUSH), base * SPEED_MIN, base * (run.duel ? DUEL_MAX : SPEED_MAX));
       const f = b.speed / before, big = f > 1.8 || f < 0.55;
       if (f > 1.01) {
-        popText(pad.x + 40, pad.y - 8, b.speed >= base * SPEED_MAX - 1 ? 'MAX!' : big ? 'SMASH' : 'PUSH', '#8affa0', big ? 15 : 11);
+        popText(pad.x + 40, pad.y - 8, b.speed >= base * (run.duel ? DUEL_MAX : SPEED_MAX) - 1 ? 'MAX!' : big ? 'SMASH' : 'PUSH', '#8affa0', big ? 15 : 11);
         if (big) { shake = Math.max(shake, 6); beep(180, 0.12, 'square', 0.05); }
       } else if (f < 0.99) {
         popText(pad.x + 40, pad.y - 8, b.speed <= base * SPEED_MIN + 1 ? 'MIN' : big ? 'CATCH' : 'DAMPEN', '#9fdcff', big ? 15 : 11);
@@ -524,7 +528,8 @@ function paddleHit(b, serve) {
   }
   if (run.nextCol !== null) { b.color = run.nextCol; run.nextCol = colorAfter(run.nextCol); }
   if (serve) run.timerOn = true;
-  else if (!(hard && lv('clean'))) run.hits--;
+  else if (!run.duel && !(hard && lv('clean'))) run.hits--;
+  b.hitId = Math.random();
   if (hard && lv('tcut')) { run.time += 2 * lv('tcut'); popText(pad.x - 40, pad.y - 8, '+' + 2 * lv('tcut') + 's', '#6fd8ff', 11); }
   b.od = hard ? lv('over') : 0;
   b.vx = Math.sin(ang) * b.speed; b.vy = -Math.cos(ang) * b.speed;
@@ -537,7 +542,7 @@ function paddleHit(b, serve) {
     beep(880, 0.08, 'sawtooth', 0.035);
     if (lv('razor')) b.pierce = 2 * lv('razor');
     if (lv('ember')) b.fire = true;
-    if (lv('twin') && balls.length + spawnQ.length < 1 + lv('twin')) {
+    if (lv('twin') && !run.duel && balls.length + spawnQ.length < 1 + lv('twin')) {
       const a2 = clamp(ang - Math.sign(ang || 1) * 0.6, -MAX_ANGLE, MAX_ANGLE);
       spawnQ.push({ ...b, trail: [], caught: false, vx: Math.sin(a2) * b.speed, vy: -Math.cos(a2) * b.speed });
     }
@@ -612,7 +617,6 @@ function destroyBrick(br, src) {
   if (br.type === 'gold' || mult > 1) popText(cx, cy, '+' + pts, br.type === 'gold' ? '#ffd45f' : '#fff', 12);
   beep(500 + Math.min(run.combo, 20) * 40, 0.05, 'triangle', 0.04);
   if (br.boss) shake = 14;
-  if (br.final) for (const o of bricks) if (!o.dead) { o.dead = true; burst(o.x + o.w / 2, o.y + o.h / 2, brickColor(o), 14, 260); }
   if (br.type === 'bomb') booms.push({ x: cx, y: cy, r: 70, like: br });
   else if (src && src.fire) booms.push({ x: cx, y: cy, r: 40 + 14 * lv('ember'), like: br });
   if (lv('chain') && Math.random() < 0.15 * lv('chain')) {
@@ -653,7 +657,11 @@ function stepBall(b, dt) {
   // walls
   if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx); beep(260, 0.03); }
   else if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx); beep(260, 0.03); }
-  if (b.y < TOP + b.r) { b.y = TOP + b.r; b.vy = Math.abs(b.vy); beep(260, 0.03); }
+  if (run.duel) {
+    const f = run.duel.bat;
+    if (b.vy < 0 && b.y - b.r <= f.y + f.h && b.y + b.r >= f.y && Math.abs(b.x - f.x) <= f.w / 2 + b.r) { foeHit(b); return; }
+    if (b.y < TOP - b.r) { b.dead = true; b.out = 'you'; return; }
+  } else if (b.y < TOP + b.r) { b.y = TOP + b.r; b.vy = Math.abs(b.vy); beep(260, 0.03); }
   // bat
   const padTop = Math.min(pad.y, pad.lastY), padBot = Math.max(pad.y, pad.lastY) + pad.h;
   if (run.hits > 0 && !padGone() && b.vy > 0 && b.y + b.r >= padTop && b.y - b.r <= padBot &&
@@ -665,7 +673,7 @@ function stepBall(b, dt) {
     b.y = H - 8 - b.r; b.vy = -Math.abs(b.vy); netCharges--;
     burst(b.x, H - 8, '#5fc8ff', 20, 200); beep(600, 0.1, 'sine'); popText(b.x, H - 30, 'NET', '#5fc8ff');
   }
-  if (b.y - b.r > H) { b.dead = true; return; }
+  if (b.y - b.r > H) { b.dead = true; b.out = 'foe'; return; }
   // bricks
   for (const br of bricks) {
     if (br.dead || br === b.ignore) continue;
@@ -725,7 +733,8 @@ function update(dt) {
   pad.ghosts = pad.ghosts.filter(g => (g.life -= dt) > 0);
 
   const wdt = dt;
-  if (run.timerOn) {
+  if (run.duel) duelBat(dt);
+  if (run.timerOn && !run.duel) {
     run.time -= dt;
     if (run.time <= 0) { run.time = 0; failLevel('OUT OF TIME'); return; }
   }
@@ -750,17 +759,15 @@ function update(dt) {
   // boss
   for (const br of bricks) {
     if (!br.boss || br.dead) continue;
-    if (br.final) finalPhase(br);
-    const rage = br.final && br.phase === 3;
-    br.t += wdt * (rage ? 1.6 : 1);
+    br.t += wdt;
     br.x = W / 2 - br.w / 2 + Math.sin(br.t * (0.7 + run.depth * 0.02)) * (W / 2 - br.w / 2 - 24);
     br.fireT -= wdt;
     if (br.fireT <= 0) {
-      br.fireT = rage ? 1.7 : br.final ? 1.2 : Math.max(1, 1.8 - run.depth * 0.03);
+      br.fireT = Math.max(1, 1.8 - run.depth * 0.03);
       const sx = br.x + br.w / 2, sy = br.y + br.h, a = Math.atan2(pad.y - sy, pad.x - sx);
       // from the second boss on, some shots freeze the bat instead of shrinking it
       const ice = run.depth >= 10 && Math.random() < Math.min(0.5, 0.2 + (run.depth - 10) * 0.02);
-      for (const o of rage ? [-0.3, 0, 0.3] : [0]) pellets.push({ x: sx, y: sy, vx: Math.cos(a + o) * 200, vy: Math.sin(a + o) * 200, ice });
+      pellets.push({ x: sx, y: sy, vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, ice });
       beep(120, 0.08, 'sawtooth', 0.03);
     }
   }
@@ -782,6 +789,10 @@ function update(dt) {
 
   bolts = bolts.filter(bo => {
     bo.y -= 720 * wdt;
+    const f = run.duel && run.duel.bat;
+    if (f && bo.y < f.y + f.h && Math.abs(bo.x - f.x) < f.w / 2) { // cannon shots chip the bot's bat
+      f.shrinkN = Math.max(f.shrinkN, 1); f.shrinkT = SHRINK_BACK; burst(bo.x, bo.y, '#ff5f8f', 8, 120); return false;
+    }
     for (const br of bricks) if (!br.dead && hitShape({ x: bo.x, y: bo.y, r: 2 }, br)) {
       if (canBreak(br, bo.color, bo.pace)) damageBrick(br, 1, null); else br.wrong = 0.2;
       burst(bo.x, bo.y, boltColor(bo), 4, 80); return false;
@@ -804,6 +815,7 @@ function update(dt) {
 
   for (const br of bricks) { br.flash = Math.max(0, br.flash - dt); br.wrong = Math.max(0, (br.wrong || 0) - dt); }
   bricks = bricks.filter(br => !br.dead);
+  if (run.duel) { duelPoints(dt); return; }
   balls = balls.filter(b => !b.dead);
   if (run.nextCol !== null && !colorsLeft().includes(run.nextCol)) run.nextCol = colorAfter(run.nextCol);
 
@@ -818,20 +830,94 @@ function update(dt) {
   }
 }
 
-// The final boss: 1 fights like the others; 2 (two thirds health) opens and
-// shuts behind two sliding steel guards; 3 (one third) drops the armour, moves
-// faster and fires three shots at a time.
-function finalPhase(br) {
-  const phase = br.hp > br.max * 2 / 3 ? 1 : br.hp > br.max / 3 ? 2 : 3;
-  if (phase === br.phase) return;
-  br.phase = phase; shake = 14; beep(70, 0.5, 'sawtooth', 0.07);
-  br.shut = phase === 2 ? SHUT_CYCLE - run.clock % SHUT_CYCLE : null; // starts open
-  popText(W / 2, H / 2, phase === 2 ? 'ARMOUR UP: HIT IT WHILE IT\'S OPEN' : 'ENRAGED', '#ff5fd8', 18);
-  if (phase === 2) for (const s of [-1, 1]) {
-    const g = mkBrick(4, 4, 'steel', 'rect', 0);
-    g.mv = { x0: W / 2 + s * 115 - g.w / 2, a: 90, w: 0.9, ph: s * 1.2 + 2 };
-    bricks.push(g);
-  } else for (const b of bricks) if (b.type === 'steel') { b.dead = true; burst(b.x + b.w / 2, b.y + b.h / 2, '#9aa4b8', 14); }
+// ---- The final duel --------------------------------------------------------
+// Depth 40 is a match against the bot: it guards the top, you guard the bottom,
+// first to DUEL_TO. It has human limits (reaction, hand speed, misjudging fast
+// balls and bank shots), so points are won by placing the ball where it isn't.
+// How it returns depends on your shot: reach an easy one and it smashes, but
+// stretched wide it can only float the ball back, which gives you time to aim.
+const DUEL_TO = 7, DUEL_MAX = 2;
+const FOE = { react: 0.28, hand: 200, quicken: 14, boost: 110, tire: 0.04, home: 110, miss: 3, missFast: 0.006, missBank: 6, smash: 2.1, float: 0.85, reach: 90 };
+function newDuel() {
+  // the bot powers up to match your abilities: 0 for a handful, 1 for a full set
+  const power = clamp((Object.values(run.ab).reduce((a, n) => a + n, 0) - 4) / 20, 0, 1);
+  return { power, rally: 0, you: 0, foe: 0, server: 'you', wait: 0,
+           bat: { x: W / 2, y: TOP + 26, w: 80, h: 12, shrinkN: 0, shrinkT: 0, stun: 0, seen: 0, ball: null, key: 0, err: 0, flash: 0, from: W / 2 } };
+}
+function foeLanding(b, f) { // where a rising ball crosses the bot's line, and how many walls it meets first
+  const t = (b.y - b.r - f.y - f.h) / -b.vy, span = W - 2 * b.r, raw = b.x + b.vx * t - b.r;
+  let x = raw % (2 * span); if (x < 0) x += 2 * span;
+  return { t, x: b.r + (x > span ? 2 * span - x : x), walls: Math.abs(Math.floor(raw / span)) };
+}
+function foeHit(b, serve) {
+  const f = run.duel.bat, base = baseSpeed();
+  // Pick the shot that a still bat would send straight back to the bot, leaning
+  // towards ones far from the player: leave it unsliced and you feed its smash.
+  const span = W - 2 * b.r, drop = pad.baseY - f.y - f.h;
+  const fold = x => { x = (x - b.r) % (2 * span); if (x < 0) x += 2 * span; return b.r + (x > span ? 2 * span - x : x); };
+  let ang = 0, bestShot = Infinity;
+  for (let i = 0; i < 14; i++) {
+    const a = rand(-0.95, 0.95), run1 = Math.tan(a) * drop;
+    const cost = Math.abs(fold(b.x + 2 * run1) - (f.x + W / 2) / 2) - 0.35 * Math.abs(fold(b.x + run1) - pad.x) + rand(0, 40);
+    if (cost < bestShot) { bestShot = cost; ang = a; }
+  }
+  const stretch = clamp(Math.abs(f.x - f.from) / FOE.reach, 0, 1);
+  b.speed = base * (serve ? 1 : 0.35 * run.duel.power * (1 - stretch) + FOE.smash + (FOE.float - FOE.smash) * stretch);
+  if (!serve && stretch < 0.3) { popText(f.x, f.y + 34, 'SMASH', '#ff5f8f', 13); beep(180, 0.1, 'square', 0.05); }
+  else if (stretch > 0.8) popText(f.x, f.y + 34, 'STRETCHED', '#8affa0', 12);
+  b.vx = Math.sin(ang) * b.speed; b.vy = Math.cos(ang) * b.speed; b.y = f.y + f.h + b.r;
+  if (b.fire) { f.shrinkN = Math.min(f.shrinkN + 1, 2); f.shrinkT = SHRINK_BACK; popText(f.x, f.y + 52, 'BURNT', '#ff8a3d'); }
+  if (b.od) { f.stun = 0.15 * b.od; popText(f.x, f.y + 52, 'STAGGERED', '#ff6f6f'); }
+  run.duel.rally = serve ? 0 : run.duel.rally + 1;
+  b.fire = false; b.od = 0; b.pierce = 0; f.flash = 1; beep(330, 0.06);
+  burst(b.x, f.y + f.h, '#ff5f8f', 6, 110);
+}
+function duelBat(dt) {
+  const D = run.duel, f = D.bat;
+  if (f.shrinkN && (f.shrinkT -= dt) <= 0) { f.shrinkN--; f.shrinkT = SHRINK_BACK; }
+  f.w += ((80 + 30 * D.power) * SHRINK[f.shrinkN] - f.w) * Math.min(1, dt * 10);
+  f.flash = Math.max(0, f.flash - dt * 3);
+  if ((f.stun = Math.max(0, f.stun - dt)) > 0) return;
+  const up = balls.filter(b => !b.caught && b.vy < 0 && b.y > f.y).map(b => ({ b, ...foeLanding(b, f) })).sort((a, c) => a.t - c.t)[0];
+  let goal = f.x, speed = FOE.home;
+  if (up) {
+    if (f.ball !== up.b || f.key !== up.b.hitId) {
+      f.ball = up.b; f.key = up.b.hitId; f.seen = time; f.from = f.x;
+      f.err = gauss() * (FOE.miss + FOE.missFast * up.b.speed + FOE.missBank * up.walls);
+    }
+    if (time - f.seen >= FOE.react) { goal = up.x + f.err; speed = (FOE.hand + FOE.quicken * D.you + FOE.boost * D.power) * Math.max(0.5, 1 - FOE.tire * D.rally); } // quicker with every point you win, slower as a rally drags on
+  } else goal = W / 2;
+  f.x = clamp(f.x + clamp(goal - f.x, -speed * dt, speed * dt), f.w / 2, W - f.w / 2);
+}
+function duelPoints(dt) {
+  const D = run.duel, out = balls.filter(b => b.dead);
+  for (const b of out) {
+    D[b.out]++; D.rally = 0; D.server = b.out === 'you' ? 'foe' : 'you'; // whoever lost the point serves
+    const won = b.out === 'you';
+    shake = 8; beep(won ? 880 : 140, 0.25, won ? 'triangle' : 'sawtooth', 0.06);
+    popText(W / 2, H / 2 - 60, won ? 'YOUR POINT' : 'BOT\'S POINT', won ? '#8affa0' : '#ff5f8f', 24);
+    burst(b.x, won ? TOP + 6 : H - 6, won ? '#8affa0' : '#ff5f8f', 30, 280);
+  }
+  balls = balls.filter(b => !b.dead);
+  if (D.you >= DUEL_TO) { levelClear(); return; }
+  if (D.foe >= DUEL_TO) { failLevel('BOT WINS ' + D.foe + '-' + D.you); return; }
+  if (balls.length) return;
+  if (D.server === 'you') { balls = [newBall()]; return; }
+  if ((D.wait += dt) > 1.3) {
+    D.wait = 0;
+    const b = { ...newBall(), caught: false, x: D.bat.x };
+    foeHit(b, true); balls = [b];
+  }
+}
+function drawDuel() {
+  const D = run.duel, f = D.bat, mid = (f.y + pad.baseY) / 2 + 6;
+  ctx.setLineDash([10, 10]); ctx.strokeStyle = 'rgba(160,180,255,0.18)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke(); ctx.setLineDash([]);
+  text(String(D.foe), W / 2, mid - 62, 84, 'rgba(255,95,143,0.16)');
+  text(String(D.you), W / 2, mid + 66, 84, 'rgba(127,209,255,0.16)');
+  ctx.save(); ctx.shadowColor = '#ff5f8f'; ctx.shadowBlur = 10 + f.flash * 22;
+  rr(f.x - f.w / 2, f.y, f.w, f.h, 6); ctx.fillStyle = f.stun > 0 ? '#6b7499' : '#ff5f8f'; ctx.fill(); ctx.restore();
+  if (f.w > 34) text('BOT', f.x, f.y + f.h / 2 + 1, 9, '#2a0612');
 }
 function updateFx(dt) {
   parts = parts.filter(p => { p.life -= dt; if (!p.ring) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.96; p.vy = p.vy * 0.96 + 200 * dt; } return p.life > 0; });
@@ -930,7 +1016,6 @@ function drawWorld() {
       ctx.fillStyle = '#ff5fd8'; ctx.beginPath(); ctx.arc(br.x + br.w / 2 + eye, br.y + 18, 6, 0, 7); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(40, TOP + 14, W - 80, 6);
       ctx.fillStyle = '#c35fff'; ctx.fillRect(40, TOP + 14, (W - 80) * br.hp / br.max, 6);
-      if (br.final) { ctx.fillStyle = '#0a0b16'; for (const k of [1, 2]) ctx.fillRect(40 + (W - 80) * k / 3 - 1, TOP + 13, 2, 8); }
     }
     if (br.shut !== null) { // steel doors sliding in from both sides, with a warning before they close
       const p = shutPhase(br), k = p > SHUT_OPEN ? Math.min(1, (SHUT_CYCLE - p) / 0.2) : p > SHUT_OPEN - SHUT_WARN ? 0.7 * (1 - (SHUT_OPEN - p) / SHUT_WARN) : 0;
@@ -956,6 +1041,7 @@ function drawWorld() {
     for (let i = 1; i < 6; i++) { const t = i / 6; ctx.lineTo(z.x1 + (z.x2 - z.x1) * t + rand(-8, 8), z.y1 + (z.y2 - z.y1) * t + rand(-8, 8)); }
     ctx.lineTo(z.x2, z.y2); ctx.stroke();
   }
+  if (run.duel) drawDuel();
   // aim guide: live while serving, then a fading trace of the shot you just hit
   const caught = balls.find(b => b.caught);
   if (caught) drawPath(simPath(caught.x, caught.y, cutAngle(touchMode ? pad.peak : pad.pv, 0)), 0.35);
@@ -978,7 +1064,7 @@ function drawWorld() {
   rr(pad.x - pad.w / 2, pad.y, pad.w, pad.h, 6);
   ctx.fillStyle = spent ? '#3a3f55' : run.nextCol !== null ? MATCH[run.nextCol] : pad.frozenT > 0 ? '#9ff4ff' : pad.shrinkN ? '#c35fff' : hard ? '#ff6fae' : `rgb(${127 + 128 * heat | 0},${209 - 98 * heat | 0},${255 - 81 * heat | 0})`;
   ctx.fill(); ctx.restore();
-  text(spent ? 'NO HITS' : String(run.hits), pad.x, pad.y + pad.h / 2 + 1, spent ? 8 : 10, spent ? '#8a90a8' : '#0a0b16');
+  text(spent ? 'NO HITS' : run.duel ? 'YOU' : String(run.hits), pad.x, pad.y + pad.h / 2 + 1, spent ? 8 : 10, spent ? '#8a90a8' : '#0a0b16');
   if (!spent && run.nextCol !== null && pad.w > 50) drawMark(run.nextCol, pad.x - pad.w / 2 + 12, pad.y + pad.h / 2, 3.5);
   }
   // slice meter: grows from the centre toward the direction of motion
@@ -1027,8 +1113,9 @@ function drawHud() {
   }
   if (run.lives > 8) text('+' + (run.lives - 8), W - 16 - 8 * 14, 16, 10, '#ff5f6d');
   const tLow = run.time < 10, hLow = run.hits <= 2;
-  text('TIME ' + Math.ceil(run.time), 14, 33, 11, tLow && (time * 4 | 0) % 2 ? '#ff5f6d' : tLow ? '#ffb3b8' : '#c4cbe8', 'left');
-  text('HITS ' + run.hits, 82, 33, 11, hLow ? '#ff5f6d' : '#c4cbe8', 'left');
+  if (run.duel) text('YOU ' + run.duel.you + '  BOT ' + run.duel.foe + '  FIRST TO ' + DUEL_TO, 14, 33, 11, '#ffd45f', 'left');
+  else text('TIME ' + Math.ceil(run.time), 14, 33, 11, tLow && (time * 4 | 0) % 2 ? '#ff5f6d' : tLow ? '#ffb3b8' : '#c4cbe8', 'left');
+  if (!run.duel) text('HITS ' + run.hits, 82, 33, 11, hLow ? '#ff5f6d' : '#c4cbe8', 'left');
   if (run.combo >= 5) text('COMBO ×' + (1 + Math.floor(run.combo / 5)), 14, H - 12, 10, '#ffd45f', 'left');
   // ability chips
   let x = W - 10;
@@ -1053,9 +1140,10 @@ function drawPlay() {
     ctx.globalAlpha = clamp(banner, 0, 1);
     const boss = run.depth % 5 === 0, colored = isColorLevel(run.depth), speedy = isSpeedLevel(run.depth);
     if (run.msg) text(run.msg + ' · RESTART', W / 2, H / 2, 18, '#ff5f6d');
-    text(run.depth === FINAL ? 'FINAL BOSS' : boss ? 'BOSS' : colored ? 'COLOUR MATCH' : speedy ? 'SPEED TEST' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
-    text(run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
-    if (boss) text('the faster the ball, the more it hurts', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
+    text(run.duel ? 'BEAT THE BOT' : boss ? 'BOSS' : colored ? 'COLOUR MATCH' : speedy ? 'SPEED TEST' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
+    text(run.duel ? 'first to ' + DUEL_TO + ' points' : run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
+    if (run.duel) text('hit it wide for a weak return · straight at it gets smashed', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
+    else if (boss) text('the faster the ball, the more it hurts', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
     ctx.globalAlpha = 1;
   }
   if (balls.some(b => b.caught && !b.auto)) {
@@ -1148,7 +1236,7 @@ function drawPick() {
   drawBackground(); drawHud();
   ctx.fillStyle = 'rgba(5,6,12,0.55)'; ctx.fillRect(0, TOP, W, H - TOP);
   text('DEPTH ' + run.depth + ' CLEARED', W / 2, 120, 26);
-  text('+' + run.bonus + ' bonus for hits and time left', W / 2, 152, 12, '#ffd45f', 'center', '500');
+  text('+' + run.bonus + (run.duel ? ' bonus for beating the bot' : ' bonus for hits and time left'), W / 2, 152, 12, '#ffd45f', 'center', '500');
   if (run.refilled) text('BOSS DOWN · LIVES REFILLED', W / 2, 90, 12, '#ff5f6d', 'center', '600');
   if (run.bossPick) text('BOSS REWARD · upgrades jump 2 levels', W / 2, 176, 13, '#ffd45f', 'center', '700');
   else text('choose an ability', W / 2, 176, 13, '#9fb0ff', 'center', '500');
@@ -1237,7 +1325,7 @@ function drawWin() {
   for (const p of parts) if (!p.ring) { ctx.globalAlpha = clamp(p.life / p.max * 1.5, 0, 1); ctx.fillStyle = p.col; ctx.fillRect(p.x, p.y, p.size, p.size); }
   ctx.globalAlpha = 1;
   text('YOU WIN', W / 2, 110, 54, '#ffd45f');
-  text('the final boss is down', W / 2, 156, 14, '#c4cbe8', 'center', '500');
+  text('you beat the bot at its own game', W / 2, 156, 14, '#c4cbe8', 'center', '500');
   text(String(run.score), W / 2, 212, 34);
   text('includes ' + run.winBonus + ' for winning with ' + run.lives + (run.lives === 1 ? ' life' : ' lives') + ' left', W / 2, 244, 11, '#9fb0ff', 'center', '500');
   text(run.test ? 'TEST RUN' : run.score >= best ? 'NEW BEST' : 'BEST ' + best, W / 2, 268, 12, '#ffd45f');
@@ -1265,7 +1353,7 @@ function drawCursor() {
 // imprecisely. It works the same bat controls as a mouse. bot=perfect removes
 // the limits.
 const botMode = () => { const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.hash.slice(1).toLowerCase()); return q.has('bot') ? q.get('bot') || 'human' : null; };
-const HUMAN = { react: 0.22, hand: 1500, miss: 6, missFast: 0.018, angle: 0.16, flick: 0.2 };
+const HUMAN = { react: 0.22, hand: 1500, miss: 10, missFast: 48, angle: 0.14, flick: 0.2 };
 const PERFECT = { react: 0, hand: 1e5, miss: 0, missFast: 0, angle: 0.05, flick: 0 };
 const bot = { x: W / 2, y: 0, ball: null, key: '', seen: 0, err: 0, v: 0, up: 0, wait: 0 };
 const gauss = () => (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.73;
@@ -1289,15 +1377,17 @@ function botPlay(dt, skill) {
       const bounce = bot.ball === b && Math.abs(Math.abs(b.vx) - Math.abs(+bot.key.split('/')[0])) < 2; // side wall: seen coming
       bot.ball = b; bot.key = key;
       if (!bounce) {
-        bot.seen = time; bot.err = gauss() * (S.miss + S.missFast * b.speed);
+        bot.seen = time; const over = Math.max(0, b.speed / base - 1); // misses climb steeply once the ball is faster than normal
+        bot.err = gauss() * (S.miss + S.missFast * over);
         const boss = bricks.find(k => k.boss), tgt = boss || pick(bricks.filter(k => k.type !== 'steel' && canBreak(k, run.nextCol, k.need))) || bricks[0];
-        const tx = tgt.x + tgt.w / 2, ty = tgt.y + tgt.h / 2;
-        bot.aim = Math.atan2(tx - x, pad.y - ty) + gauss() * S.angle;
+        const f = run.duel && run.duel.bat; // in the duel, aim for the corner away from the other bat
+        const tx = f ? (f.x < W / 2 ? W - rand(20, 70) : rand(20, 70)) : tgt.x + tgt.w / 2, ty = f ? f.y : tgt.y + tgt.h / 2;
+        bot.aim = Math.atan2(tx - x, pad.y - ty) + gauss() * S.angle * (1 + 1.5 * over);
         const cut = clamp((Math.atan2(b.vx, b.vy) - bot.aim) / CUT, -1, 1);
         bot.v = Math.sign(cut) * Math.abs(cut) ** (1 / 0.75) * MAXS;
         // ball speed it wants: quick enough to hurt the boss, but one it can still return
         const slow = bricks.some(k => k.need === 'slow'), fast = bricks.some(k => k.need === 'fast');
-        const want = boss ? clamp(bossSpeed() * 1.15, 1.2, skill === 'perfect' ? 3 : 1.75) : fast ? fastAt() * 1.15 : slow ? slowAt() * 0.85 : 1.1;
+        const want = f ? 1.4 : boss ? clamp(bossSpeed() * 1.15, 1.2, skill === 'perfect' ? 3 : 1.75) : fast ? fastAt() * 1.15 : slow ? slowAt() * 0.85 : 1.1;
         const r = want / (b.speed / base);
         bot.up = lv('lift') && (r > 1.12 || r < 0.85) ? (Math.log(r) * PUSH + Math.sign(r - 1) * PUSH_DEAD) * (1 + gauss() * S.flick) : 0;
       }
