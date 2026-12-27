@@ -42,7 +42,7 @@ const liftRange = () => LIFT_STEP * ((run && run.ab.lift) || 0);
 // so there's no per-hit cap: hit as hard (or soft) as you can move.
 const PUSH = 1000;      // px/s of vertical bat speed that multiplies ball speed by e (~2.7x)
 const PUSH_DEAD = 120;  // ignore small vertical wobble while swiping sideways
-const BALL_R = 11;
+const ballR = () => 6 + 2 * ((run && run.ab.big) || 0); // Big Ball adds 2px of radius per level
 const SPEED_MAX = 3.6, SPEED_MIN = 0.4; // limits, as multiples of the level's base speed
 
 // ---- Audio --------------------------------------------------------------
@@ -167,7 +167,7 @@ addEventListener('keydown', e => {
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(e.code)) { useMouse = false; touchMode = false; e.preventDefault(); }
   if (e.code === 'Space' || e.code === 'Enter') { clicked = true; e.preventDefault(); }
   if (e.code === 'KeyP' || e.code === 'Escape') { if (state === 'play') { if (paused) resume(); else paused = true; } }
-  if (/^Digit[1-3]$/.test(e.code)) pickKey = +e.code.slice(5);
+  if (/^Digit[1-4]$/.test(e.code)) pickKey = +e.code.slice(5);
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { if (state === 'play') paused = true; });
@@ -183,6 +183,7 @@ const ABIL = {
   tcut:   { name: 'Time Cut',     max: 3,  w: 3, col: '#6fd8ff', desc: 'Each hard slice adds 2s to the clock.' },
   // everything else
   lift:   { name: 'Lift',         max: 3,  w: 4, col: '#8affa0', desc: 'Move the bat up and down (25px more per level). Flick up into the ball to smash it faster, draw back to catch it slower. The harder, the bigger the change.' },
+  big:    { name: 'Big Ball',     max: 3,  w: 3, col: '#f4f6ff', desc: 'A bigger ball, so targets are easier to hit.' },
   wide:   { name: 'Long Bat',     max: 3,  w: 3, col: '#7fd1ff', desc: 'Bat 18% wider.' },
   stam:   { name: 'Stamina',      max: 3,  w: 3, col: '#ffb36f', desc: '+3 hits every level.' },
   clock:  { name: 'Clock',        max: 3,  w: 3, col: '#b0a4ff', desc: '+10s every level.' },
@@ -256,16 +257,16 @@ function cutAngle(pv, inc) {
 function simPath(x, y, ang) {
   const pts = [{ x, y }];
   let dx = Math.sin(ang), dy = -Math.cos(ang), len = 0;
-  while (y > TOP + BALL_R && len < 700) {
+  while (y > TOP + ballR() && len < 700) {
     x += dx * 6; y += dy * 6; len += 6;
-    if (x < BALL_R) { x = BALL_R; dx = Math.abs(dx); pts.push({ x, y }); }
-    if (x > W - BALL_R) { x = W - BALL_R; dx = -Math.abs(dx); pts.push({ x, y }); }
+    if (x < ballR()) { x = ballR(); dx = Math.abs(dx); pts.push({ x, y }); }
+    if (x > W - ballR()) { x = W - ballR(); dx = -Math.abs(dx); pts.push({ x, y }); }
   }
   pts.push({ x, y });
   return pts;
 }
 function newBall() {
-  return { x: pad.x, y: pad.y - BALL_R - 1, vx: 0, vy: -1, r: BALL_R, color: null, speed: baseSpeed(), caught: true, off: 0,
+  return { x: pad.x, y: pad.y - ballR() - 1, vx: 0, vy: -1, r: ballR(), color: null, speed: baseSpeed(), caught: true, off: 0,
            catchT: 0, auto: false, pierce: 0, fire: false, od: 0, trail: [], ignore: null, dead: false };
 }
 
@@ -314,10 +315,13 @@ function rollType(d) {
 // indestructible steel sits under some of them so you have to angle around it.
 const SHAPE_SETS = [['rect', 'circle'], ['rect', 'bar'], ['circle', 'diamond'], ['bar', 'circle'], ['rect', 'tri'],
                     ['rect', 'circle', 'bar', 'diamond', 'tri']];
+// shaped targets are rare at first: none at depth 1, about a third by depth 5, most by depth 10
+const shapeChance = d => Math.min(0.85, 0.08 * (d - 1));
 const rollTilt = () => pick([-1, 1]) * pick([0.35, 0.6]);
 function genLevel(d) {
   bricks = [];
-  const used = new Set(), shapes = pick(SHAPE_SETS), colored = isColorLevel(d);
+  const used = new Set(), set = pick(SHAPE_SETS), colored = isColorLevel(d);
+  const rollShape = (from = set.filter(k => k !== 'rect')) => Math.random() < shapeChance(d) ? pick(from) : 'rect';
   const place = (r, c, t, shape, tilt = rollTilt()) => {
     if (r < 0 || r >= ROWS + 1 || c < 0 || c >= COLS || used.has(r * COLS + c)) return false;
     used.add(r * COLS + c); bricks.push(mkBrick(r, c, t, shape, tilt)); return true;
@@ -325,15 +329,15 @@ function genLevel(d) {
   if (d % 5 === 0) {
     const hp = 6 + d;
     bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, t: 0, fireT: 2, flash: 0, dead: false });
-    for (let c = 0; c < COLS; c += 3) place(3, c, c % 2 ? 'tough' : 'norm', pick(shapes));
-    for (const c of [0, 6]) place(5, c, 'steel', pick(['rect', 'circle']));
+    for (let c = 0; c < COLS; c += 3) place(3, c, c % 2 ? 'tough' : 'norm', rollShape());
+    for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
     return;
   }
   const n = colored ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
   const count = () => bricks.filter(b => b.type !== 'steel').length;
   for (let guard = 0; count() < n && guard < 500; guard++) {
     const r = Math.random() * ROWS | 0, c = Math.random() * COLS | 0;
-    const t = colored ? 'norm' : rollType(d), sh = pick(shapes), tilt = rollTilt();
+    const t = colored ? 'norm' : rollType(d), sh = rollShape(), tilt = rollTilt();
     if (mirror) {
       if (used.has(r * COLS + c) || used.has(r * COLS + COLS - 1 - c)) continue;
       place(r, c, t, sh, tilt); place(r, COLS - 1 - c, t, sh, sh === 'tri' ? tilt : -tilt);
@@ -352,7 +356,7 @@ function genLevel(d) {
     if (!tgt) break;
     const r = tgt.row + 1, c = tgt.col;
     if (near(r, c, b => b.type === 'steel', 2, 4) || near(r, c, b => b.type === 'tough', 2, 2)) continue;
-    if (place(r, c, 'steel', pick(['rect', 'circle', 'bar']))) placed++;
+    if (place(r, c, 'steel', rollShape(['circle', 'bar']))) placed++;
   }
 }
 
@@ -361,8 +365,9 @@ function genLevel(d) {
 // After a boss: Second Wind (the only way to get a permanent life) plus two
 // abilities that each jump two levels.
 let gains = {};
+const LIFT_GIFT = 4; // clearing this depth gives the first level of Lift for free, ready for the first boss
 function rollChoices(boss) {
-  const pool = Object.keys(ABIL).filter(k => k !== 'heart' && lv(k) < ABIL[k].max);
+  const pool = Object.keys(ABIL).filter(k => k !== 'heart' && lv(k) < ABIL[k].max && !(k === 'lift' && run.depth < LIFT_GIFT));
   const out = [];
   gains = {};
   if (boss && lv('heart') < ABIL.heart.max) out.push('heart');
@@ -381,8 +386,10 @@ function levelClear() {
   // beating a boss refills your lives
   run.refilled = run.depth % 5 === 0 && run.lives < run.maxLives;
   if (run.depth % 5 === 0) run.lives = Math.max(run.lives, run.maxLives);
+  run.gift = run.depth === LIFT_GIFT && !lv('lift');
+  if (run.gift) run.ab.lift = 1;
   run.bossPick = run.depth % 5 === 0;
-  state = 'pick'; choices = rollChoices(run.bossPick); pickT = 0.5;
+  state = 'pick'; choices = rollChoices(run.bossPick); pickT = run.gift ? 1.2 : 0.5; // long enough not to click past the explainer
   if (locked()) { mouseX = W / 2; mouseY = cardRect(0).y - 20; } // virtual cursor starts just above the cards
   [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.12, 'triangle', 0.05), i * 80));
 }
@@ -481,14 +488,26 @@ function reflect(b, h) {
   const dot = b.vx * h.nx + b.vy * h.ny;
   if (dot < 0) { b.vx -= 2 * dot * h.nx; b.vy -= 2 * dot * h.ny; }
 }
+// Bosses are hurt by speed. Each boss has a speed (as a multiple of the level's
+// normal ball speed) at which a hit does full damage: 1.3x for the first,
+// 0.3x more for each one after. Slower hits fall away steeply, faster ones do
+// up to BOSS_HIT_MAX times more. Zaps, bolts and explosions count as normal speed.
+const BOSS_HIT_MAX = 3;
+const bossSpeed = () => Math.min(1 + 0.3 * run.depth / 5, 2.8);
+const bossHit = speed => Math.min(BOSS_HIT_MAX, (speed / bossSpeed()) ** 2.5);
 function damageBrick(br, dmg, src) {
   if (br.dead) return;
+  if (br.boss) {
+    const m = bossHit(src ? src.speed / baseSpeed() : 1);
+    dmg *= m;
+    if (src) popText(src.x, src.y + 16, m < 0.5 ? 'TOO SLOW' : '-' + dmg.toFixed(1), m < 0.5 ? '#8a90a8' : m >= 1.5 ? '#ffd45f' : '#fff', m >= 1.5 ? 18 : 12);
+  }
   br.flash = 0.12;
   if (br.type === 'steel') { beep(220, 0.04, 'square', 0.03); return; }
   br.hp -= dmg;
   if (br.boss) { shake = Math.max(shake, 3); beep(160 + Math.random() * 40, 0.06, 'square', 0.04); }
   else if (br.hp > 0) beep(330, 0.04, 'square', 0.03);
-  if (br.hp <= 0) destroyBrick(br, src);
+  if (br.hp <= 1e-6) destroyBrick(br, src);
 }
 function destroyBrick(br, src) {
   br.dead = true; run.combo++;
@@ -833,7 +852,7 @@ function drawWorld() {
     }
     ctx.save(); ctx.shadowColor = `rgb(${tc})`; ctx.shadowBlur = 14;
     ctx.fillStyle = col !== null ? MATCH[col] : b.fire ? '#ffd0a0' : '#fff'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill(); ctx.restore();
-    if (col !== null) drawMark(col, b.x, b.y, 5);
+    if (col !== null) drawMark(col, b.x, b.y, b.r * 0.5);
     if (b.pierce > 0) { ctx.strokeStyle = '#5ff5e0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 4, 0, 7); ctx.stroke(); }
   }
   // particles
@@ -887,6 +906,7 @@ function drawPlay() {
     if (run.msg) text(run.msg + ' · RESTART', W / 2, H / 2, 18, '#ff5f6d');
     text(boss ? 'BOSS' : colored ? 'COLOUR MATCH' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
     text(run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
+    if (boss) text('fast balls hurt it, slow ones barely scratch it', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
     if (colored) {
       text('the ball only breaks its own colour', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
       text('your bat shows the colour it turns next', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
@@ -912,11 +932,60 @@ function drawPlay() {
 
 let hoverCard = -1;
 const cardRect = i => ({ x: 40, y: 210 + i * 116, w: W - 80, h: 100 });
+const SKIP = 3, skipRect = { x: 130, y: 562, w: W - 260, h: 38 }, skipPoints = () => run.depth * 100;
 function cardAt(x, y) {
+  if (run.gift) return -1; // the Lift explainer is up
+  const k = skipRect;
+  if (x > k.x && x < k.x + k.w && y > k.y && y < k.y + k.h) return SKIP;
   for (let i = 0; i < choices.length; i++) { const r = cardRect(i); if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h) return i; }
   return -1;
 }
+// Shown once, before the depth 4 pick: what the free Lift does and why it matters.
+function drawGift() {
+  const col = ABIL.lift.col;
+  drawBackground(); drawHud();
+  ctx.fillStyle = 'rgba(5,6,12,0.55)'; ctx.fillRect(0, TOP, W, H - TOP);
+  text('FREE UPGRADE: LIFT', W / 2, 84, 26, col);
+  text('your bat can now move up and down', W / 2, 114, 13, '#c4cbe8', 'center', '500');
+  const how = touchMode ? 'drag your finger up and down' : useMouse ? 'move the mouse up and down' : 'W / S or the up and down arrows';
+  text(how, W / 2, 134, 12, '#9fb0ff', 'center', '500');
+  // three looping demos: dir = bat movement as the ball lands, out = ball speed afterwards
+  const demos = [
+    { t: 'FLICK UP', d: 'smash it: faster ball', c: '#8affa0', dir: -1, out: 3 },
+    { t: 'HOLD STILL', d: 'speed stays the same', c: '#ffffff', dir: 0, out: 1 },
+    { t: 'PULL DOWN', d: 'catch it: slower ball', c: '#9fdcff', dir: 1, out: 0.45 },
+  ];
+  const pw = 136, top = 158, ph = 190, bounce = 0.8, u = time % 2.4;
+  demos.forEach((m, i) => {
+    const x = 26 + i * (pw + 10), cx = x + pw / 2, batY = top + 134;
+    rr(x, top, pw, ph + 38, 10); ctx.fillStyle = '#12152a'; ctx.fill(); ctx.strokeStyle = m.c; ctx.lineWidth = 1; ctx.stroke();
+    ctx.save(); rr(x, top, pw, ph - 24, 10); ctx.clip();
+    const swing = clamp((u - bounce + 0.12) / 0.24, 0, 1), by = batY + m.dir * (swing - 0.5) * 26;
+    const v = 130, after = u - bounce, y = after < 0 ? batY - 7 + after * v : batY - 7 - after * v * m.out;
+    const speed = after < 0 ? 1 : m.out, tail = 26 * speed * (after < 0 ? -1 : 1);
+    ctx.strokeStyle = m.c; ctx.globalAlpha = 0.35; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(cx, y);
+    ctx.lineTo(cx, after < 0 ? y + tail : Math.min(y + tail, batY - 7)); ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx, y, 6, 0, 7); ctx.fill();
+    rr(cx - 28, by, 56, 9, 4); ctx.fillStyle = '#7fd1ff'; ctx.fill();
+    if (m.dir) { // arrow showing which way the bat goes
+      const ax = cx + 44, ay = batY + 4, s = m.dir * 9;
+      ctx.strokeStyle = m.c; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(ax, ay - s); ctx.lineTo(ax, ay + s);
+      ctx.moveTo(ax - 5, ay + s - m.dir * 6); ctx.lineTo(ax, ay + s); ctx.lineTo(ax + 5, ay + s - m.dir * 6); ctx.stroke();
+    }
+    ctx.restore();
+    text(m.t, cx, top + 180, 14, m.c);
+    wrap(m.d, x + 14, top + 200, pw - 24, 10, '#c4cbe8');
+  });
+  text('The harder you flick, the bigger the change.', W / 2, 408, 13, '#fff', 'center', '600');
+  text('The ball keeps its new speed until you change it.', W / 2, 430, 12, '#c4cbe8', 'center', '500');
+  rr(40, 454, W - 80, 72, 10); ctx.fillStyle = '#1d1030'; ctx.fill(); ctx.strokeStyle = '#c35fff'; ctx.lineWidth = 1; ctx.stroke();
+  text('BOSS NEXT: SPEED IS DAMAGE', W / 2, 476, 15, '#d99bff');
+  text('Smash the ball to hurt it. Slow hits barely scratch it.', W / 2, 500, 11, '#c4cbe8', 'center', '500');
+  text('Every boss needs a faster ball than the last.', W / 2, 515, 11, '#c4cbe8', 'center', '500');
+  if (pickT <= 0) text(touchMode ? 'TAP TO CHOOSE YOUR ABILITY' : 'CLICK TO CHOOSE YOUR ABILITY', W / 2, 574, 14, '#fff');
+}
 function drawPick() {
+  if (run.gift) { drawGift(); return; }
   drawBackground(); drawHud();
   ctx.fillStyle = 'rgba(5,6,12,0.55)'; ctx.fillRect(0, TOP, W, H - TOP);
   text('DEPTH ' + run.depth + ' CLEARED', W / 2, 120, 26);
@@ -925,6 +994,10 @@ function drawPick() {
   if (run.bossPick) text('BOSS REWARD · upgrades jump 2 levels', W / 2, 176, 13, '#ffd45f', 'center', '700');
   else text('choose an ability', W / 2, 176, 13, '#9fb0ff', 'center', '500');
   hoverCard = cardAt(mouseX, mouseY);
+  const k = skipRect, on = hoverCard === SKIP;
+  rr(k.x, k.y, k.w, k.h, 8); ctx.fillStyle = on ? '#1b1f3a' : '#12152a'; ctx.fill();
+  ctx.strokeStyle = on ? '#9fb0ff' : '#4a5068'; ctx.lineWidth = on ? 2 : 1; ctx.stroke();
+  text('4  SKIP · +' + skipPoints() + ' points', W / 2, k.y + k.h / 2 + 1, 13, on ? '#fff' : '#9fb0ff');
   choices.forEach((k, i) => {
     const r = cardRect(i), a = ABIL[k];
     const hov = hoverCard === i;
@@ -942,8 +1015,10 @@ function drawPick() {
 function updatePick(dt) {
   pickT -= dt;
   if (pickT > 0) return;
-  if (pickKey && choices[pickKey - 1]) takeChoice(choices[pickKey - 1]);
-  else if (clicked) { const i = cardAt(mouseX, mouseY); if (i >= 0) takeChoice(choices[i]); }
+  if (run.gift) { if (clicked) { run.gift = false; pickT = 0.3; } return; }
+  const i = pickKey ? pickKey - 1 : clicked ? cardAt(mouseX, mouseY) : -1;
+  if (i === SKIP) { run.score += skipPoints(); beep(700, 0.08, 'triangle'); nextLevel(); }
+  else if (choices[i]) takeChoice(choices[i]);
 }
 
 function drawTitle() {
