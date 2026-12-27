@@ -222,9 +222,11 @@ function startLevel() {
   const d = run.depth, hp = bricks.reduce((s, b) => s + (b.type === 'steel' ? 0 : b.hp), 0);
   const f = Math.max(0.75, 1.8 - 0.09 * (d - 1)), g = Math.max(0.55, 1 - 0.045 * (d - 1));
   // colour levels allow more hits, since only one colour counts at a time
-  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(2.2, 3.4 - 0.08 * (d - 1)) : f)) + 2 + 3 * lv('stam');
+  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + 2 + 3 * lv('stam');
   run.nextCol = colorAfter(-1);
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
+  if (isColorLevel(d)) run.timeMax = run.time += 10;
+  if (isSpeedLevel(d)) run.timeMax = run.time += 20; // slow balls take their time
   run.timerOn = false;
   pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0; pad.histY = []; pad.peakY = 0;
   netCharges = lv('net'); run.combo = 0; banner = 2.2; state = 'play';
@@ -276,6 +278,17 @@ const ROWCOLS = ['#ff5f8f', '#ff8a5f', '#ffc35f', '#c8f05f', '#5ff0a0', '#5fd8f0
 // also has its own mark (dot, bar, cross, ring) so it doesn't rely on hue alone.
 const MATCH = ['#4fc3ff', '#ff9d3d', '#7dff8a', '#ff7ad9'];
 const isColorLevel = d => d % 5 === 3;
+// Speed levels (depth 12, 17, 22...): some blocks only break to a ball going at
+// least fastAt(), others only to one going at most SLOW_AT. Both are multiples
+// of the level's normal ball speed, so Lift is the way to get there.
+const NEED = { fast: '#ff7a3d', slow: '#4fc3ff' };
+const SLOW_AT = 0.75;
+const isSpeedLevel = d => d > 10 && d % 5 === 2;
+const fastAt = () => Math.min(1.5 + 0.15 * (run.depth - 12) / 5, 2.4);
+const paceOf = speed => { const m = speed / baseSpeed(); return m >= fastAt() ? 'fast' : m <= SLOW_AT ? 'slow' : null; };
+// Can something of this colour and pace ('fast', 'slow' or null) break br?
+// Balls, bolts, zaps and explosions all go through this.
+const canBreak = (br, color, pace) => (br.color === null || br.color === color) && (!br.need || br.need === pace);
 const colorsLeft = () => MATCH.map((_, i) => i).filter(i => bricks.some(b => !b.dead && b.color === i));
 // the next colour in the cycle that still has targets
 function colorAfter(c) {
@@ -301,7 +314,7 @@ function mkBrick(r, c, type, shape, tilt) {
     pts = polyPts(shape, tilt);
     w = 2 * Math.max(...pts.map(p => Math.abs(p[0]))); h = 2 * Math.max(...pts.map(p => Math.abs(p[1])));
   }
-  return { x: cx - w / 2, y: cy - h / 2, w, h, type, shape, pts, hp, max: hp, row: r, col: c, color: null, flash: 0, dead: false };
+  return { x: cx - w / 2, y: cy - h / 2, w, h, type, shape, pts, hp, max: hp, row: r, col: c, color: null, need: null, flash: 0, dead: false };
 }
 function rollType(d) {
   const r = Math.random();
@@ -320,7 +333,7 @@ const shapeChance = d => Math.min(0.85, 0.08 * (d - 1));
 const rollTilt = () => pick([-1, 1]) * pick([0.35, 0.6]);
 function genLevel(d) {
   bricks = [];
-  const used = new Set(), set = pick(SHAPE_SETS), colored = isColorLevel(d);
+  const used = new Set(), set = pick(SHAPE_SETS), colored = isColorLevel(d), speedy = isSpeedLevel(d), special = colored || speedy;
   const rollShape = (from = set.filter(k => k !== 'rect')) => Math.random() < shapeChance(d) ? pick(from) : 'rect';
   const place = (r, c, t, shape, tilt = rollTilt()) => {
     if (r < 0 || r >= ROWS + 1 || c < 0 || c >= COLS || used.has(r * COLS + c)) return false;
@@ -328,16 +341,16 @@ function genLevel(d) {
   };
   if (d % 5 === 0) {
     const hp = Math.round(5 + 0.8 * d);
-    bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, t: 0, fireT: 2, flash: 0, dead: false });
+    bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, need: null, t: 0, fireT: 2, flash: 0, dead: false });
     for (let c = 0; c < COLS; c += 3) place(3, c, c % 2 ? 'tough' : 'norm', rollShape());
     for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
     return;
   }
-  const n = colored ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
+  const n = special ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
   const count = () => bricks.filter(b => b.type !== 'steel').length;
   for (let guard = 0; count() < n && guard < 500; guard++) {
     const r = Math.random() * ROWS | 0, c = Math.random() * COLS | 0;
-    const t = colored ? 'norm' : rollType(d), sh = rollShape(), tilt = rollTilt();
+    const t = special ? 'norm' : rollType(d), sh = rollShape(), tilt = rollTilt();
     if (mirror) {
       if (used.has(r * COLS + c) || used.has(r * COLS + COLS - 1 - c)) continue;
       place(r, c, t, sh, tilt); place(r, COLS - 1 - c, t, sh, sh === 'tri' ? tilt : -tilt);
@@ -347,7 +360,10 @@ function genLevel(d) {
     const k = d < 13 ? 2 : d < 23 ? 3 : 4;
     bricks.map(b => [Math.random(), b]).sort((a, b) => a[0] - b[0]).forEach(([, b], i) => { b.color = i % k; });
   }
-  const nSteel = d >= 3 ? Math.min(1 + Math.floor((d - 3) / 2), colored ? 3 : 7) : 0;
+  if (speedy) {
+    bricks.map(b => [Math.random(), b]).sort((a, b) => a[0] - b[0]).forEach(([, b], i) => { b.need = ['fast', 'slow', 'fast', 'slow', null][i % 5]; });
+  }
+  const nSteel = d >= 3 ? Math.min(1 + Math.floor((d - 3) / 2), special ? 3 : 7) : 0;
   // Steel only shields single-hit bricks, never sits near a multi-hit brick,
   // and two steel blocks are never close enough to form a slot to thread.
   const near = (r, c, test, dr, dc) => bricks.some(b => test(b) && Math.abs(b.row - r) <= dr && Math.abs(b.col - c) <= dc);
@@ -452,7 +468,7 @@ function paddleHit(b, serve) {
       spawnQ.push({ ...b, trail: [], caught: false, vx: Math.sin(a2) * b.speed, vy: -Math.cos(a2) * b.speed });
     }
   } else beep(440, 0.05);
-  for (let i = 0, n = lv('cannon'); i < n; i++) bolts.push({ x: pad.x + (i - (n - 1) / 2) * 16, y: pad.y - 4 });
+  for (let i = 0, n = lv('cannon'); i < n; i++) bolts.push({ x: pad.x + (i - (n - 1) / 2) * 16, y: pad.y - 4, color: b.color, pace: paceOf(b.speed) });
   burst(b.x, pad.y, hard ? '#ff6fae' : '#9fdcff', hard ? 14 : 5, hard ? 220 : 100);
 }
 
@@ -491,14 +507,16 @@ function reflect(b, h) {
 // Bosses are hurt by speed. Each boss has a speed (as a multiple of the level's
 // normal ball speed) at which a hit does full damage: normal speed for the
 // first, so it can be beaten without Lift, then 0.2x more for each one after. Slower hits fall away steeply, faster ones do
-// up to BOSS_HIT_MAX times more. Zaps, bolts and explosions count as normal speed.
+// up to BOSS_HIT_MAX times more. Zaps, bolts and explosions
+// do half a hit to the first boss and a third less to each one after.
 const BOSS_HIT_MAX = 3;
 const bossSpeed = () => Math.min(1 + 0.2 * (run.depth / 5 - 1), 2.2);
+const bossShot = () => 0.5 * 0.65 ** (run.depth / 5 - 1);
 const bossHit = speed => Math.min(BOSS_HIT_MAX, (speed / bossSpeed()) ** 2.5);
 function damageBrick(br, dmg, src) {
   if (br.dead) return;
   if (br.boss) {
-    const m = bossHit(src ? src.speed / baseSpeed() : 1);
+    const m = src ? bossHit(src.speed / baseSpeed()) : bossShot();
     dmg *= m;
     if (src) popText(src.x, src.y + 16, m < 0.5 ? 'TOO SLOW' : '-' + dmg.toFixed(1), m < 0.5 ? '#8a90a8' : m >= 1.5 ? '#ffd45f' : '#fff', m >= 1.5 ? 18 : 12);
   }
@@ -519,10 +537,10 @@ function destroyBrick(br, src) {
   if (br.type === 'gold' || mult > 1) popText(cx, cy, '+' + pts, br.type === 'gold' ? '#ffd45f' : '#fff', 12);
   beep(500 + Math.min(run.combo, 20) * 40, 0.05, 'triangle', 0.04);
   if (br.boss) shake = 14;
-  if (br.type === 'bomb') booms.push({ x: cx, y: cy, r: 70 });
-  else if (src && src.fire) booms.push({ x: cx, y: cy, r: 40 + 14 * lv('ember') });
+  if (br.type === 'bomb') booms.push({ x: cx, y: cy, r: 70, like: br });
+  else if (src && src.fire) booms.push({ x: cx, y: cy, r: 40 + 14 * lv('ember'), like: br });
   if (lv('chain') && Math.random() < 0.15 * lv('chain')) {
-    const alive = bricks.filter(o => !o.dead && o.type !== 'steel');
+    const alive = bricks.filter(o => !o.dead && o.type !== 'steel' && canBreak(o, br.color, br.need));
     if (alive.length) {
       const t = pick(alive);
       zaps.push({ x1: cx, y1: cy, x2: t.x + t.w / 2, y2: t.y + t.h / 2, life: 0.25 });
@@ -530,7 +548,9 @@ function destroyBrick(br, src) {
     }
   }
 }
+const boltColor = bo => bo.color !== null ? MATCH[bo.color] : isSpeedLevel(run.depth) && bo.pace ? NEED[bo.pace] : '#ff6fae';
 function brickColor(br) {
+  if (br.need) return NEED[br.need];
   if (br.color !== null) return MATCH[br.color];
   switch (br.type) {
     case 'tough': return '#ff9d3d';
@@ -538,7 +558,7 @@ function brickColor(br) {
     case 'bomb': return '#ff3d4d';
     case 'gold': return '#ffd45f';
     case 'boss': return '#c35fff';
-    default: return ROWCOLS[br.row % ROWCOLS.length];
+    default: return isSpeedLevel(run.depth) ? '#7dff8a' : ROWCOLS[br.row % ROWCOLS.length];
   }
 }
 
@@ -575,7 +595,8 @@ function stepBall(b, dt) {
     if (br.dead || br === b.ignore) continue;
     const h = hitShape(b, br);
     if (!h) continue;
-    if (br.color !== null && br.color !== b.color) { // wrong colour: just bounces off
+    if (!canBreak(br, b.color, paceOf(b.speed))) { // wrong colour or speed: just bounces off
+      if (br.need) popText(b.x, b.y - 14, br.need === 'fast' ? 'TOO SLOW' : 'TOO FAST', '#c4cbe8', 11);
       reflect(b, h); br.wrong = 0.2; beep(150, 0.06, 'square', 0.03); break;
     }
     const dmg = 1 + b.od + (lv('cross') && Math.abs(b.vx) > Math.abs(b.vy) ? lv('cross') : 0);
@@ -683,7 +704,8 @@ function update(dt) {
   bolts = bolts.filter(bo => {
     bo.y -= 720 * wdt;
     for (const br of bricks) if (!br.dead && hitShape({ x: bo.x, y: bo.y, r: 2 }, br)) {
-      damageBrick(br, 1, null); burst(bo.x, bo.y, '#ff6fae', 4, 80); return false;
+      if (canBreak(br, bo.color, bo.pace)) damageBrick(br, 1, null); else br.wrong = 0.2;
+      burst(bo.x, bo.y, boltColor(bo), 4, 80); return false;
     }
     return bo.y > TOP;
   });
@@ -697,7 +719,7 @@ function update(dt) {
     parts.push({ ring: true, x: e.x, y: e.y, r: e.r, life: 0.3, max: 0.3 });
     for (const br of bricks) {
       if (br.dead) continue;
-      if (hitShape(e, br)) damageBrick(br, 1, null);
+      if (hitShape(e, br) && canBreak(br, e.like.color, e.like.need)) damageBrick(br, 1, null);
     }
   }
 
@@ -770,7 +792,26 @@ function drawMark(c, x, y, r) {
   else { ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); if (c === 2) { ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); } }
   ctx.stroke();
 }
+function drawPace(need, x, y, r) { // double chevron: up = fast, down = slow
+  const s = need === 'fast' ? -1 : 1;
+  ctx.strokeStyle = 'rgba(8,10,22,0.8)'; ctx.lineWidth = Math.max(1.5, r * 0.45); ctx.beginPath();
+  for (const o of [-0.5, 0.5]) { const yy = y + o * r; ctx.moveTo(x - r, yy - s * r * 0.35); ctx.lineTo(x, yy + s * r * 0.35); ctx.lineTo(x + r, yy - s * r * 0.35); }
+  ctx.stroke();
+}
+// Speed levels: a gauge under the top bar with the slow and fast zones marked.
+function drawGauge() {
+  const x0 = 60, w = W - 120, y = TOP + 16, at = m => x0 + w * clamp(Math.log(m / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN), 0, 1);
+  const a = at(SLOW_AT), f = at(fastAt());
+  ctx.globalAlpha = 0.45;
+  ctx.fillStyle = NEED.slow; ctx.fillRect(x0, y, a - x0, 7);
+  ctx.fillStyle = '#4a5068'; ctx.fillRect(a, y, f - a, 7);
+  ctx.fillStyle = NEED.fast; ctx.fillRect(f, y, x0 + w - f, 7);
+  ctx.globalAlpha = 1;
+  text('SLOW', x0 - 8, y + 4, 10, NEED.slow, 'right'); text('FAST', x0 + w + 8, y + 4, 10, NEED.fast, 'left');
+  for (const b of balls) { const x = at(b.speed / baseSpeed()); ctx.fillStyle = '#fff'; rr(x - 2.5, y - 4, 5, 15, 2); ctx.fill(); }
+}
 function drawWorld() {
+  if (isSpeedLevel(run.depth)) drawGauge();
   // bricks
   for (const br of bricks) {
     const col = brickColor(br);
@@ -783,6 +824,7 @@ function drawWorld() {
     ctx.fill();
     ctx.restore();
     if (br.type === 'steel') { ctx.strokeStyle = 'rgba(20,24,36,0.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(mx - 7, my + 4); ctx.lineTo(mx + 7, my - 4); ctx.stroke(); }
+    if (br.need) drawPace(br.need, mx, my + (br.shape === 'tri' ? (br.pts[0][0] ? -5 : 5) : 0), br.shape === 'bar' ? 4 : 6);
     if (br.color !== null) drawMark(br.color, mx, my + (br.shape === 'tri' ? (br.pts.length && br.pts[0][0] ? -5 : 5) : 0), br.shape === 'bar' ? 4 : 5);
     if (br.type === 'tough') for (let i = 0; i < br.hp; i++) { ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(br.x + br.w / 2 - br.hp * 4 + i * 8 + 2, br.y + br.h / 2 - 2, 4, 4); }
     if (br.type === 'bomb') text('✸', br.x + br.w / 2, br.y + br.h / 2 + 1, 12, '#2a0008');
@@ -803,7 +845,7 @@ function drawWorld() {
   }
   // pellets & bolts
   for (const p of pellets) { ctx.fillStyle = p.ice ? '#dffcff' : '#e07bff'; ctx.shadowColor = p.ice ? '#5fe8ff' : '#c35fff'; ctx.shadowBlur = 10; ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, 7); ctx.fill(); ctx.shadowBlur = 0; }
-  ctx.fillStyle = '#ff6fae'; for (const bo of bolts) ctx.fillRect(bo.x - 1.5, bo.y - 8, 3, 12);
+  for (const bo of bolts) { ctx.fillStyle = boltColor(bo); ctx.fillRect(bo.x - 1.5, bo.y - 8, 3, 12); }
   // zaps
   for (const z of zaps) {
     ctx.strokeStyle = `rgba(232,240,95,${z.life * 4})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(z.x1, z.y1);
@@ -844,15 +886,17 @@ function drawWorld() {
   for (const b of balls) {
     const sp = clamp(Math.abs(b.vx) / b.speed, 0, 1); // pinker the wider the angle
     const col = b.caught ? run.nextCol : b.color; // colour levels only
-    const tc = col !== null ? [1, 3, 5].map(i => parseInt(MATCH[col].slice(i, i + 2), 16)).join() : b.fire ? '255,140,60' : `${120 + 135 * sp | 0},${200 - 90 * sp | 0},255`;
+    const pace = isSpeedLevel(run.depth) ? paceOf(b.speed) : null, hue = col !== null ? MATCH[col] : pace ? NEED[pace] : null;
+    const tc = hue ? [1, 3, 5].map(i => parseInt(hue.slice(i, i + 2), 16)).join() : b.fire ? '255,140,60' : `${120 + 135 * sp | 0},${200 - 90 * sp | 0},255`;
     for (let i = 1; i < b.trail.length; i++) {
       const a = i / b.trail.length;
       ctx.strokeStyle = `rgba(${tc},${a * 0.6})`; ctx.lineWidth = b.r * 2 * a;
       ctx.beginPath(); ctx.moveTo(b.trail[i - 1].x, b.trail[i - 1].y); ctx.lineTo(b.trail[i].x, b.trail[i].y); ctx.stroke();
     }
     ctx.save(); ctx.shadowColor = `rgb(${tc})`; ctx.shadowBlur = 14;
-    ctx.fillStyle = col !== null ? MATCH[col] : b.fire ? '#ffd0a0' : '#fff'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill(); ctx.restore();
+    ctx.fillStyle = hue || (b.fire ? '#ffd0a0' : '#fff'); ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill(); ctx.restore();
     if (col !== null) drawMark(col, b.x, b.y, b.r * 0.5);
+    if (pace) drawPace(pace, b.x, b.y, b.r * 0.5);
     if (b.pierce > 0) { ctx.strokeStyle = '#5ff5e0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 4, 0, 7); ctx.stroke(); }
   }
   // particles
@@ -902,18 +946,23 @@ function drawPlay() {
   drawHud();
   if (banner > 0 && !paused) {
     ctx.globalAlpha = clamp(banner, 0, 1);
-    const boss = run.depth % 5 === 0, colored = isColorLevel(run.depth);
+    const boss = run.depth % 5 === 0, colored = isColorLevel(run.depth), speedy = isSpeedLevel(run.depth);
     if (run.msg) text(run.msg + ' · RESTART', W / 2, H / 2, 18, '#ff5f6d');
-    text(boss ? 'BOSS' : colored ? 'COLOUR MATCH' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
+    text(boss ? 'BOSS' : colored ? 'COLOUR MATCH' : speedy ? 'SPEED TEST' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
     text(run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
     if (boss) text('the faster the ball, the more it hurts', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
-    if (colored) {
-      text('the ball only breaks its own colour', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
-      text('your bat shows the colour it turns next', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
-    }
     ctx.globalAlpha = 1;
   }
   if (balls.some(b => b.caught && !b.auto)) {
+    if (isColorLevel(run.depth)) {
+      text('the ball only breaks its own colour', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
+      text('your bat shows the colour it turns next', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
+    }
+    if (isSpeedLevel(run.depth)) { // stays up until the serve
+      text('orange breaks only to a FAST ball: flick up', W / 2, H / 2 + 98, 12, NEED.fast, 'center', '600');
+      text('blue breaks only to a SLOW ball: pull down', W / 2, H / 2 + 116, 12, NEED.slow, 'center', '600');
+      text('green breaks at any speed', W / 2, H / 2 + 134, 12, '#c4cbe8', 'center', '500');
+    }
     if (touchMode) {
       text('LIFT YOUR FINGER TO SERVE', W / 2, pad.y - 60, 12, 'rgba(255,255,255,0.8)');
       text('drag anywhere to move · swipe + lift to slice', W / 2, pad.y - 42, 10, 'rgba(255,255,255,0.5)', 'center', '500');
