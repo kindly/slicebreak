@@ -252,7 +252,7 @@ function startLevel() {
   run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : 2) + 3 * lv('stam');
   run.nextCol = colorAfter(-1);
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
-  if (isColorLevel(d)) run.timeMax = run.time += 10;
+  if (isColorLevel(d)) run.timeMax = run.time += colorCount(d) > 3 ? 35 : 10;
   if (isSpeedLevel(d)) run.timeMax = run.time += Math.max(20, 40 - 10 * speedStage(d)); // slow balls take their time
   run.timerOn = false;
   pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0; pad.histY = []; pad.peakY = 0;
@@ -305,6 +305,7 @@ const ROWCOLS = ['#ff5f8f', '#ff8a5f', '#ffc35f', '#c8f05f', '#5ff0a0', '#5fd8f0
 // also has its own mark (dot, ring, square, X) so it doesn't rely on hue alone.
 const MATCH = ['#4fc3ff', '#ff9d3d', '#7dff8a', '#ff7ad9'];
 const isColorLevel = d => d % 5 === 3;
+const colorCount = d => d < 13 ? 2 : d < 38 ? 3 : 4;
 // Speed levels (depth 12, 17, 22...): some blocks only break to a ball going at
 // least fastAt(), others only to one going at most slowAt(). Both are multiples
 // of the level's normal ball speed, so Lift is the way to get there. The first
@@ -386,7 +387,7 @@ function genLevel(d) {
     } else place(r, c, t, sh, tilt);
   }
   if (colored) {
-    const k = d < 13 ? 2 : d < 23 ? 3 : 4;
+    const k = colorCount(d);
     bricks.map(b => [Math.random(), b]).sort((a, b) => a[0] - b[0]).forEach(([, b], i) => { b.color = i % k; });
   }
   if (speedy) {
