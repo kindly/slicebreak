@@ -275,7 +275,7 @@ function newBall() {
 // ---- Level generation ---------------------------------------------------
 const ROWCOLS = ['#ff5f8f', '#ff8a5f', '#ffc35f', '#c8f05f', '#5ff0a0', '#5fd8f0', '#5f8fff', '#a77bff', '#f06fff', '#ff5f8f'];
 // Colour levels: the ball only breaks targets of its own colour. Each colour
-// also has its own mark (dot, bar, cross, ring) so it doesn't rely on hue alone.
+// also has its own mark (dot, ring, square, X) so it doesn't rely on hue alone.
 const MATCH = ['#4fc3ff', '#ff9d3d', '#7dff8a', '#ff7ad9'];
 const isColorLevel = d => d % 5 === 3;
 // Speed levels (depth 12, 17, 22...): some blocks only break to a ball going at
@@ -788,26 +788,27 @@ function shapePath(br, inset) {
 function drawMark(c, x, y, r) {
   ctx.strokeStyle = ctx.fillStyle = 'rgba(8,10,22,0.75)'; ctx.lineWidth = 2.5; ctx.beginPath();
   if (c === 0) { ctx.arc(x, y, r * 0.6, 0, 7); ctx.fill(); return; }
-  if (c === 3) ctx.arc(x, y, r * 0.8, 0, 7);
-  else { ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); if (c === 2) { ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); } }
+  if (c === 1) ctx.arc(x, y, r * 0.8, 0, 7);
+  else if (c === 2) { ctx.fillRect(x - r * 0.7, y - r * 0.7, r * 1.4, r * 1.4); return; }
+  else { const q = r * 0.75; ctx.moveTo(x - q, y - q); ctx.lineTo(x + q, y + q); ctx.moveTo(x - q, y + q); ctx.lineTo(x + q, y - q); }
   ctx.stroke();
 }
-function drawPace(need, x, y, r) { // double chevron: up = fast, down = slow
-  const s = need === 'fast' ? -1 : 1;
-  ctx.strokeStyle = 'rgba(8,10,22,0.8)'; ctx.lineWidth = Math.max(1.5, r * 0.45); ctx.beginPath();
-  for (const o of [-0.5, 0.5]) { const yy = y + o * r; ctx.moveTo(x - r, yy - s * r * 0.35); ctx.lineTo(x, yy + s * r * 0.35); ctx.lineTo(x + r, yy - s * r * 0.35); }
+function drawPace(need, x, y, r) { // + needs a fast ball, - a slow one
+  ctx.strokeStyle = 'rgba(8,10,22,0.85)'; ctx.lineWidth = Math.max(2, r * 0.5); ctx.beginPath();
+  ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
+  if (need === 'fast') { ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); }
   ctx.stroke();
 }
 // Speed levels: a gauge under the top bar with the slow and fast zones marked.
 function drawGauge() {
-  const x0 = 60, w = W - 120, y = TOP + 16, at = m => x0 + w * clamp(Math.log(m / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN), 0, 1);
+  const x0 = 72, w = W - 144, y = TOP + 16, at = m => x0 + w * clamp(Math.log(m / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN), 0, 1);
   const a = at(SLOW_AT), f = at(fastAt());
   ctx.globalAlpha = 0.45;
   ctx.fillStyle = NEED.slow; ctx.fillRect(x0, y, a - x0, 7);
   ctx.fillStyle = '#4a5068'; ctx.fillRect(a, y, f - a, 7);
   ctx.fillStyle = NEED.fast; ctx.fillRect(f, y, x0 + w - f, 7);
   ctx.globalAlpha = 1;
-  text('SLOW', x0 - 8, y + 4, 10, NEED.slow, 'right'); text('FAST', x0 + w + 8, y + 4, 10, NEED.fast, 'left');
+  text('− SLOW', x0 - 8, y + 4, 10, NEED.slow, 'right'); text('FAST +', x0 + w + 8, y + 4, 10, NEED.fast, 'left');
   for (const b of balls) { const x = at(b.speed / baseSpeed()); ctx.fillStyle = '#fff'; rr(x - 2.5, y - 4, 5, 15, 2); ctx.fill(); }
 }
 function drawWorld() {
@@ -959,9 +960,9 @@ function drawPlay() {
       text('your bat shows the colour it turns next', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
     }
     if (isSpeedLevel(run.depth)) { // stays up until the serve
-      text('orange breaks only to a FAST ball: flick up', W / 2, H / 2 + 98, 12, NEED.fast, 'center', '600');
-      text('blue breaks only to a SLOW ball: pull down', W / 2, H / 2 + 116, 12, NEED.slow, 'center', '600');
-      text('green breaks at any speed', W / 2, H / 2 + 134, 12, '#c4cbe8', 'center', '500');
+      text('+ breaks only to a FAST ball: flick up', W / 2, H / 2 + 98, 12, NEED.fast, 'center', '600');
+      text('− breaks only to a SLOW ball: pull down', W / 2, H / 2 + 116, 12, NEED.slow, 'center', '600');
+      text('unmarked blocks break at any speed', W / 2, H / 2 + 134, 12, '#c4cbe8', 'center', '500');
     }
     if (touchMode) {
       text('LIFT YOUR FINGER TO SERVE', W / 2, pad.y - 60, 12, 'rgba(255,255,255,0.8)');
