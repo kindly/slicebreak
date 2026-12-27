@@ -327,7 +327,7 @@ function genLevel(d) {
     used.add(r * COLS + c); bricks.push(mkBrick(r, c, t, shape, tilt)); return true;
   };
   if (d % 5 === 0) {
-    const hp = 6 + d;
+    const hp = Math.round(5 + 0.8 * d);
     bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, t: 0, fireT: 2, flash: 0, dead: false });
     for (let c = 0; c < COLS; c += 3) place(3, c, c % 2 ? 'tough' : 'norm', rollShape());
     for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
@@ -489,11 +489,11 @@ function reflect(b, h) {
   if (dot < 0) { b.vx -= 2 * dot * h.nx; b.vy -= 2 * dot * h.ny; }
 }
 // Bosses are hurt by speed. Each boss has a speed (as a multiple of the level's
-// normal ball speed) at which a hit does full damage: 1.3x for the first,
-// 0.3x more for each one after. Slower hits fall away steeply, faster ones do
+// normal ball speed) at which a hit does full damage: normal speed for the
+// first, so it can be beaten without Lift, then 0.2x more for each one after. Slower hits fall away steeply, faster ones do
 // up to BOSS_HIT_MAX times more. Zaps, bolts and explosions count as normal speed.
 const BOSS_HIT_MAX = 3;
-const bossSpeed = () => Math.min(1 + 0.3 * run.depth / 5, 2.8);
+const bossSpeed = () => Math.min(1 + 0.2 * (run.depth / 5 - 1), 2.2);
 const bossHit = speed => Math.min(BOSS_HIT_MAX, (speed / bossSpeed()) ** 2.5);
 function damageBrick(br, dmg, src) {
   if (br.dead) return;
@@ -906,7 +906,7 @@ function drawPlay() {
     if (run.msg) text(run.msg + ' · RESTART', W / 2, H / 2, 18, '#ff5f6d');
     text(boss ? 'BOSS' : colored ? 'COLOUR MATCH' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
     text(run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
-    if (boss) text('fast balls hurt it, slow ones barely scratch it', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
+    if (boss) text('the faster the ball, the more it hurts', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
     if (colored) {
       text('the ball only breaks its own colour', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
       text('your bat shows the colour it turns next', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
@@ -980,7 +980,7 @@ function drawGift() {
   text('The ball keeps its new speed until you change it.', W / 2, 430, 12, '#c4cbe8', 'center', '500');
   rr(40, 454, W - 80, 72, 10); ctx.fillStyle = '#1d1030'; ctx.fill(); ctx.strokeStyle = '#c35fff'; ctx.lineWidth = 1; ctx.stroke();
   text('BOSS NEXT: SPEED IS DAMAGE', W / 2, 476, 15, '#d99bff');
-  text('Smash the ball to hurt it. Slow hits barely scratch it.', W / 2, 500, 11, '#c4cbe8', 'center', '500');
+  text('The faster the ball hits it, the more damage it does.', W / 2, 500, 11, '#c4cbe8', 'center', '500');
   text('Every boss needs a faster ball than the last.', W / 2, 515, 11, '#c4cbe8', 'center', '500');
   if (pickT <= 0) text(touchMode ? 'TAP TO CHOOSE YOUR ABILITY' : 'CLICK TO CHOOSE YOUR ABILITY', W / 2, 574, 14, '#fff');
 }
