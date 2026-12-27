@@ -175,22 +175,34 @@ addEventListener('blur', () => { if (state === 'play') paused = true; });
 // ---- Abilities ----------------------------------------------------------
 const ABIL = {
   // hard-slice rewards
-  razor:  { name: 'Razor Edge',   max: 3,  w: 3, col: '#5ff5e0', desc: 'Hard slices pierce through 2 bricks.' },
-  ember:  { name: 'Ember',        max: 2,  w: 2, col: '#ff8a3d', desc: 'Hard slices ignite the ball. Bricks it breaks explode.' },
-  over:   { name: 'Overdrive',    max: 2,  w: 3, col: '#ff6f6f', desc: 'After a hard slice the ball deals +1 damage until it comes back.' },
-  clean:  { name: 'Clean Cut',    max: 1,  w: 2, col: '#d0ff6f', desc: 'Hard slices don\'t use up a hit.' },
-  tcut:   { name: 'Time Cut',     max: 3,  w: 3, col: '#6fd8ff', desc: 'Each hard slice adds 2s to the clock.' },
+  razor:  { name: 'Razor Edge',   max: 3,  w: 3, col: '#5ff5e0', desc: 'Hard slices pierce through 2 bricks.',
+            duel: 'the bot can\'t smash back your hard slices.' },
+  ember:  { name: 'Ember',        max: 2,  w: 2, col: '#ff8a3d', desc: 'Hard slices ignite the ball. Bricks it breaks explode.',
+            duel: 'hard slices shrink the bot.' },
+  over:   { name: 'Overdrive',    max: 2,  w: 3, col: '#ff6f6f', desc: 'After a hard slice the ball deals +1 damage until it comes back.',
+            duel: 'hard slices stun the bot.' },
+  clean:  { name: 'Clean Cut',    max: 1,  w: 2, col: '#d0ff6f', desc: 'Hard slices don\'t use up a hit.',
+            duel: 'hard slices don\'t use up a shot.' },
+  tcut:   { name: 'Time Cut',     max: 3,  w: 3, col: '#6fd8ff', desc: 'Each hard slice adds 2s to the clock.',
+            duel: 'the bot is slower to react to hard slices.' },
   // everything else
-  lift:   { name: 'Lift',         max: 3,  w: 4, col: '#8affa0', desc: 'Move the bat up and down (25px more per level). Flick up into the ball to smash it faster, draw back to catch it slower. The harder, the bigger the change.' },
+  lift:   { name: 'Lift',         max: 3,  w: 4, col: '#8affa0', desc: 'Move the bat up and down (25px more per level). Flick up into the ball to speed it up, draw back to slow it.' },
   big:    { name: 'Big Ball',     max: 3,  w: 3, col: '#f4f6ff', desc: 'A bigger ball, so targets are easier to hit.' },
   wide:   { name: 'Long Bat',     max: 3,  w: 3, col: '#7fd1ff', desc: 'Bat 18% wider.' },
-  stam:   { name: 'Stamina',      max: 3,  w: 3, col: '#ffb36f', desc: '+3 hits every level.' },
-  clock:  { name: 'Clock',        max: 3,  w: 3, col: '#b0a4ff', desc: '+10s every level.' },
-  net:    { name: 'Safety Net',   max: 3,  w: 2, col: '#5fc8ff', desc: 'The floor saves one ball per level.' },
-  chain:  { name: 'Static',       max: 3,  w: 2, col: '#e8f05f', desc: 'Breaking a brick has a 15% chance to zap another.' },
-  cannon: { name: 'Bat Cannon',   max: 2,  w: 2, col: '#ff6fae', desc: 'Every bat hit fires a bolt upward.' },
-  cross:  { name: 'Cross Shot',   max: 2,  w: 2, col: '#ff9cf0', desc: '+1 damage while the ball flies at a low, wide angle.' },
-  heart:  { name: 'Second Wind',  max: 3,  w: 0,   col: '#ff5f6d', desc: 'Boss reward only. +1 life now and +1 to the lives refilled after each boss.' },
+  stam:   { name: 'Stamina',      max: 3,  w: 3, col: '#ffb36f', desc: '+3 hits every level.',
+            duel: '+1 shot per point.' },
+  clock:  { name: 'Clock',        max: 3,  w: 3, col: '#b0a4ff', desc: '+10s every level.',
+            duel: 'the bot is slower to react.' },
+  net:    { name: 'Safety Net',   max: 3,  w: 2, col: '#5fc8ff', desc: 'The floor saves one ball per level.',
+            duel: 'saves one ball per match.' },
+  chain:  { name: 'Static',       max: 3,  w: 2, col: '#e8f05f', desc: 'Breaking a brick has a 15% chance to zap another.',
+            duel: '10% chance to stun the bot.' },
+  cannon: { name: 'Bat Cannon',   max: 2,  w: 2, col: '#ff6fae', desc: 'Every bat hit fires a bolt upward.',
+            duel: 'bolts shrink the bot.' },
+  cross:  { name: 'Cross Shot',   max: 2,  w: 2, col: '#ff9cf0', desc: '+1 damage while the ball flies at a low, wide angle.',
+            duel: 'the bot misjudges wide shots more.' },
+  heart:  { name: 'Second Wind',  max: 3,  w: 0,   col: '#ff5f6d', desc: 'Boss reward only. +1 life now and +1 to the lives refilled after each boss.',
+            duel: 'extra tries at the match.' },
 };
 
 // ---- State --------------------------------------------------------------
@@ -529,9 +541,10 @@ function paddleHit(b, serve) {
   }
   if (run.nextCol !== null) { b.color = run.nextCol; run.nextCol = colorAfter(run.nextCol); }
   if (serve) run.timerOn = true;
-  else if (!run.duel && !(hard && lv('clean'))) run.hits--;
+  if (!(hard && lv('clean'))) { if (run.duel) run.duel.used++; else if (!serve) run.hits--; }
   b.hitId = Math.random();
-  if (hard && lv('tcut')) { run.time += 2 * lv('tcut'); popText(pad.x - 40, pad.y - 8, '+' + 2 * lv('tcut') + 's', '#6fd8ff', 11); }
+  b.slow = hard && run.duel ? 0.02 * lv('tcut') : 0; // the bot reacts late to this one
+  if (hard && lv('tcut') && !run.duel) { run.time += 2 * lv('tcut'); popText(pad.x - 40, pad.y - 8, '+' + 2 * lv('tcut') + 's', '#6fd8ff', 11); }
   b.od = hard ? lv('over') : 0;
   b.vx = Math.sin(ang) * b.speed; b.vy = -Math.cos(ang) * b.speed;
   pad.preview = { pts: simPath(b.x, b.y, ang), life: 0.7 };
@@ -847,12 +860,13 @@ function foe() {
 // You get SHOTS hits to win each point. If the bot returns the last one, the
 // point is its: waiting for its mistake loses. Its bat shrinks as a rally goes on.
 const SHOTS = 15;
+const shotsMax = () => SHOTS + lv('stam');
 const tired = () => clamp(1 - 0.04 * (run.duel.rally - 3), 0.5, 1);
-const shotsLeft = () => Math.max(0, SHOTS - run.duel.rally - (balls.some(b => !b.caught && b.vy < 0) ? 1 : 0));
+const shotsLeft = () => Math.max(0, shotsMax() - run.duel.used);
 function newDuel() {
-  // the bot powers up to match your abilities: 0 for a handful, 1 for a full set
-  const power = clamp((Object.values(run.ab).reduce((a, n) => a + n, 0) - 4) / 20, 0, 1);
-  return { power, rally: 0, you: 0, foe: 0, server: 'you', wait: 0,
+  // the bot powers up to match your abilities: 0 for a handful, 1.6 for a full set
+  const power = clamp((Object.keys(run.ab).reduce((a, k) => a + (k === 'heart' ? 0 : lv(k)), 0) - 4) / 20, 0, 1.6);
+  return { power, rally: 0, used: 0, you: 0, foe: 0, server: 'you', wait: 0,
            bat: { x: W / 2, y: TOP + 26, w: 80, h: 12, shrinkN: 0, shrinkT: 0, stun: 0, seen: 0, ball: null, key: 0, err: 0, flash: 0, from: W / 2 } };
 }
 function foeLanding(b, f) { // where a rising ball crosses the bot's line, and how many walls it meets first
@@ -872,16 +886,18 @@ function foeHit(b, serve) {
     const cost = Math.abs(fold(b.x + 2 * run1) - (f.x + W / 2) / 2) - 0.35 * Math.abs(fold(b.x + run1) - pad.x) + rand(0, 40);
     if (cost < bestShot) { bestShot = cost; ang = a; }
   }
-  const stretch = clamp(Math.abs(f.x - f.from) / FOE.reach, 0, 1);
+  // Razor Edge: a hard slice (b.pierce) can't be smashed, however easy it was to reach
+  const stretch = clamp(Math.max(Math.abs(f.x - f.from) / FOE.reach, b.pierce > 0 ? 0.2 + 0.1 * b.pierce : 0), 0, 1);
   const pace = FOE.smash + 0.35 * run.duel.power + (FOE.float - FOE.smash - 0.35 * run.duel.power) * stretch;
   b.speed = base * (serve ? 1.1 : pace);
   if (!serve && stretch < 0.3) { popText(f.x, f.y + 34, 'SMASH', '#ff5f8f', 13); beep(180, 0.1, 'square', 0.05); }
   else if (stretch > 0.8) popText(f.x, f.y + 34, 'STRETCHED', '#8affa0', 12);
   b.vx = Math.sin(ang) * b.speed; b.vy = Math.cos(ang) * b.speed; b.y = f.y + f.h + b.r;
   if (b.fire) { f.shrinkN = Math.min(f.shrinkN + 1, 2); f.shrinkT = SHRINK_BACK; popText(f.x, f.y + 52, 'BURNT', '#ff8a3d'); }
-  if (b.od) { f.stun = 0.15 * b.od; popText(f.x, f.y + 52, 'STAGGERED', '#ff6f6f'); }
+  if (!serve && Math.random() < 0.1 * lv('chain')) { f.stun = 0.3; popText(f.x, f.y + 52, 'ZAPPED', '#e8f05f'); }
+  if (b.od) { f.stun = Math.max(f.stun, 0.15 * b.od); popText(f.x, f.y + 52, 'STAGGERED', '#ff6f6f'); }
   run.duel.rally = serve ? 0 : run.duel.rally + 1;
-  if (run.duel.rally >= SHOTS) { b.dead = true; b.out = 'foe'; popText(W / 2, H / 2 - 24, 'OUT OF SHOTS', '#ffd76a', 15); }
+  if (!shotsLeft()) { b.dead = true; b.out = 'foe'; popText(W / 2, H / 2 - 24, 'OUT OF SHOTS', '#ffd76a', 15); }
   b.fire = false; b.od = 0; b.pierce = 0; f.flash = 1; beep(330, 0.06);
   burst(b.x, f.y + f.h, '#ff5f8f', 6, 110);
 }
@@ -896,16 +912,16 @@ function duelBat(dt) {
   if (up) {
     if (f.ball !== up.b || f.key !== up.b.hitId) {
       f.ball = up.b; f.key = up.b.hitId; f.seen = time; f.from = f.x;
-      f.err = gauss() * (FOE.miss + FOE.missFast * up.b.speed + FOE.missBank * up.walls);
+      f.err = gauss() * (FOE.miss + FOE.missFast * up.b.speed + FOE.missBank * up.walls) * (Math.abs(up.b.vx) > Math.abs(up.b.vy) ? 1 + 0.4 * lv('cross') : 1);
     }
-    if (time - f.seen >= FOE.react) { goal = up.x + f.err; speed = (FOE.hand + FOE.boost * D.power) * Math.max(0.6, 1 - FOE.tire * D.rally); } // slower as a rally drags on
+    if (time - f.seen >= FOE.react + 0.015 * lv('clock') + (up.b.slow || 0)) { goal = up.x + f.err; speed = (FOE.hand + FOE.boost * D.power) * Math.max(0.6, 1 - FOE.tire * D.rally); } // slower as a rally drags on
   } else goal = W / 2;
   f.x = clamp(f.x + clamp(goal - f.x, -speed * dt, speed * dt), f.w / 2, W - f.w / 2);
 }
 function duelPoints(dt) {
   const D = run.duel, out = balls.filter(b => b.dead), was = rivalLevel();
   for (const b of out) {
-    D[b.out]++; D.rally = 0; D.server = b.out === 'you' ? 'foe' : 'you'; // whoever lost the point serves
+    D[b.out]++; D.rally = D.used = 0; D.server = b.out === 'you' ? 'foe' : 'you'; // whoever lost the point serves
     const won = b.out === 'you';
     shake = 8; beep(won ? 880 : 140, 0.25, won ? 'triangle' : 'sawtooth', 0.06);
     popText(W / 2, H / 2 - 60, won ? 'YOUR POINT' : 'BOT\'S POINT', won ? '#8affa0' : '#ff5f8f', 24);
@@ -1159,7 +1175,7 @@ function drawPlay() {
     text(run.duel ? 'BEAT THE BOT' : boss ? 'BOSS' : colored ? 'COLOUR MATCH' : speedy ? 'SPEED TEST' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
     text(run.duel ? 'first to ' + DUEL_TO + ' points · bot level ' + rivalLevel() + ' of ' + RIVAL_MAX : run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
     if (run.duel) text('hit it wide for a weak return · straight at it gets smashed', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
-    if (run.duel) text('win each point within ' + SHOTS + ' shots', W / 2, H / 2 + 118, 12, '#ffd45f', 'center', '500');
+    if (run.duel) text('win each point within ' + shotsMax() + ' shots', W / 2, H / 2 + 118, 12, '#ffd45f', 'center', '500');
     else if (boss) text('the faster the ball, the more it hurts', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
     ctx.globalAlpha = 1;
   }
@@ -1274,6 +1290,7 @@ function drawPick() {
     ctx.font = '700 16px ui-monospace, Menlo, Consolas, monospace';
     text(have, r.x + 42 + ctx.measureText(a.name.toUpperCase()).width, r.y + 25, 11, a.col, 'left', '600');
     wrap(a.desc, r.x + 42, r.y + 54, r.w - 60, 12, '#c4cbe8');
+    if (run.depth >= 20 && run.depth < FINAL && a.duel) text('Final duel: ' + a.duel, r.x + 42, r.y + r.h - 13, 10.5, '#ffd45f', 'left', '500');
   });
 }
 function updatePick(dt) {
