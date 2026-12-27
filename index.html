@@ -848,6 +848,7 @@ const RIVALS = [ // #level=40&rival=1..5 picks one; a normal run uses RIVAL
 ].map(r => ({ home: 150, miss: 3, missFast: 0.006, missBank: 6, tire: 0.06, ...r }));
 const RIVAL = 3;
 let FOE = RIVALS[RIVAL - 1];
+const rivalLevel = () => RIVALS.indexOf(FOE) + 1;
 function newDuel() {
   // the bot powers up to match your abilities: 0 for a handful, 1 for a full set
   const power = clamp((Object.values(run.ab).reduce((a, n) => a + n, 0) - 4) / 20, 0, 1);
@@ -929,7 +930,7 @@ function drawDuel() {
   text(String(D.you), W / 2, mid + 66, 84, 'rgba(127,209,255,0.16)');
   ctx.save(); ctx.shadowColor = '#ff5f8f'; ctx.shadowBlur = 10 + f.flash * 22;
   rr(f.x - f.w / 2, f.y, f.w, f.h, 6); ctx.fillStyle = f.stun > 0 ? '#6b7499' : '#ff5f8f'; ctx.fill(); ctx.restore();
-  if (f.w > 34) text('BOT', f.x, f.y + f.h / 2 + 1, 9, '#2a0612');
+  if (f.w > 34) text('BOT ' + rivalLevel(), f.x, f.y + f.h / 2 + 1, 9, '#2a0612');
 }
 function updateFx(dt) {
   parts = parts.filter(p => { p.life -= dt; if (!p.ring) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.96; p.vy = p.vy * 0.96 + 200 * dt; } return p.life > 0; });
@@ -1125,7 +1126,7 @@ function drawHud() {
   }
   if (run.lives > 8) text('+' + (run.lives - 8), W - 16 - 8 * 14, 16, 10, '#ff5f6d');
   const tLow = run.time < 10, hLow = run.hits <= 2;
-  if (run.duel) text('YOU ' + run.duel.you + '  BOT ' + run.duel.foe + '  FIRST TO ' + DUEL_TO, 14, 33, 11, '#ffd45f', 'left');
+  if (run.duel) text('YOU ' + run.duel.you + '  BOT ' + run.duel.foe, 14, 33, 11, '#ffd45f', 'left');
   else text('TIME ' + Math.ceil(run.time), 14, 33, 11, tLow && (time * 4 | 0) % 2 ? '#ff5f6d' : tLow ? '#ffb3b8' : '#c4cbe8', 'left');
   if (!run.duel) text('HITS ' + run.hits, 82, 33, 11, hLow ? '#ff5f6d' : '#c4cbe8', 'left');
   if (run.combo >= 5) text('COMBO ×' + (1 + Math.floor(run.combo / 5)), 14, H - 12, 10, '#ffd45f', 'left');
@@ -1153,7 +1154,7 @@ function drawPlay() {
     const boss = run.depth % 5 === 0, colored = isColorLevel(run.depth), speedy = isSpeedLevel(run.depth);
     if (run.msg) text(run.msg + ' · RESTART', W / 2, H / 2, 18, '#ff5f6d');
     text(run.duel ? 'BEAT THE BOT' : boss ? 'BOSS' : colored ? 'COLOUR MATCH' : speedy ? 'SPEED TEST' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
-    text(run.duel ? 'first to ' + DUEL_TO + ' points' : run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
+    text(run.duel ? 'first to ' + DUEL_TO + ' points · bot strength ' + rivalLevel() + ' of ' + RIVALS.length : run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
     if (run.duel) text('hit it wide for a weak return · straight at it gets smashed', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
     else if (boss) text('the faster the ball, the more it hurts', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
     ctx.globalAlpha = 1;
@@ -1308,7 +1309,10 @@ function drawTitle() {
   // bat
   rr(W / 2 - 40, 440, 80, 12, 6); ctx.fillStyle = '#ff6fae'; ctx.fill();
   const test = testStart();
-  if (test) text('TEST RUN · starts at depth ' + test.level, W / 2, 20, 12, '#ffd45f');
+  if (test) {
+    text('TEST RUN · starts at depth ' + test.level + ' · bot strength ' + (test.rival || RIVAL), W / 2, 20, 12, '#ffd45f');
+    text('game version: ' + document.lastModified, W / 2, 38, 10, '#8a90a8', 'center', '500'); // tells a stale tab from a fresh one
+  }
 }
 function drawOver() {
   drawPlay();
