@@ -842,7 +842,7 @@ const DUEL_TO = 7, DUEL_MAX = 2;
 // The bot has levels 1 to 10. It starts at RIVAL (or #rival=N) and goes up as
 // you pull ahead (1 level for the first point of lead, then 2 for each one more)
 // and down again when it catches up or leads, so it finds the level that gives you a match.
-const RIVAL = 3, RIVAL_MAX = 10;
+const RIVAL = 5, RIVAL_MAX = 10;
 let rivalStart = RIVAL;
 const rivalLevel = () => { const lead = run.duel.you - run.duel.foe; return clamp(rivalStart + (lead > 0 ? 2 * lead - 1 : lead), 1, RIVAL_MAX); };
 function foe() {
