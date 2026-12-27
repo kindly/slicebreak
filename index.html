@@ -263,17 +263,17 @@ function startLevel() {
   const d = run.depth, hp = bricks.reduce((s, b) => s + (b.type === 'steel' ? 0 : b.hp), 0);
   const f = Math.max(0.75, 1.8 - 0.09 * (d - 1)), g = Math.max(0.55, 1 - 0.045 * (d - 1));
   // colour levels allow more hits, since only one colour counts at a time
-  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(colorCount(d) > 3 ? 3 : 2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : d === COLOR_TRYOUT ? 8 : 2) + 3 * lv('stam');
+  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(2.1, 2.8 - 0.05 * (d - 3)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : d === COLOR_TRYOUT ? 8 : 2) + 3 * lv('stam');
   // from depth 20 normal levels keep tightening, to about two thirds by depth 40
   const late = isNormal(d) ? 1 - 0.017 * clamp(d - 20, 0, 20) : 1;
   run.hitsMax = run.hits = Math.ceil(run.hitsMax * late);
   run.duel = d === FINAL ? newDuel() : null;
   run.clock = 0; moveBricks();
-  run.nextCol = colorAfter(-1);
+  run.nextCol = isColorLevel(d) ? 0 : null; pad.paintT = 0;
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
   if (d % 5 === 0) run.timeMax = run.time += 12;
   if (run.duel) { run.hitsMax = run.hits = 1; }
-  if (isColorLevel(d)) run.timeMax = run.time += colorCount(d) > 3 ? 35 : 10;
+  if (isColorLevel(d)) run.timeMax = run.time += 22 + 6 * (colorCount(d) - 2); // time to fetch paint
   if (isSpeedLevel(d)) run.timeMax = run.time += Math.max(20, 40 - 10 * speedStage(d)); // slow balls take their time
   run.timerOn = false;
   pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0; pad.histY = []; pad.peakY = 0;
@@ -330,7 +330,7 @@ const ROWCOLS = ['#ff5f8f', '#ff8a5f', '#ffc35f', '#c8f05f', '#5ff0a0', '#5fd8f0
 const MATCH = ['#4fc3ff', '#ff9d3d', '#7dff8a', '#ff7ad9'];
 const isColorLevel = d => d % 5 === 3;
 const COLOR_TRYOUT = 3; // the first one is an easy introduction: 4 blocks, no steel, one colour each side
-const colorCount = d => d < 13 ? 2 : d < 38 ? 3 : 4;
+const colorCount = d => d < 13 || !lv('lift') ? 2 : d < 38 ? 3 : 4; // corners need Lift to reach
 // Speed levels (depth 12, 17, 22...): some blocks only break to a ball going at
 // least fastAt(), others only to one going at most slowAt(). Both are multiples
 // of the level's normal ball speed, so Lift is the way to get there. The first
@@ -354,10 +354,23 @@ const isShut = br => br.shut !== null && shutPhase(br) > SHUT_OPEN;
 // Balls, bolts, zaps and explosions all go through this.
 const canBreak = (br, color, pace) => (br.color === null || br.color === color) && (!br.need || br.need === pace) && !isShut(br);
 const colorsLeft = () => MATCH.map((_, i) => i).filter(i => bricks.some(b => !b.dead && b.color === i));
-// the next colour in the cycle that still has targets
-function colorAfter(c) {
-  const left = colorsLeft();
-  return left.length ? left.find(i => i > c) ?? left[0] : null;
+// Paint pots: hold the bat against a side to paint it, and the ball takes the
+// bat's colour when you hit it. With three or four colours the upper corners
+// (reached with Lift) are pots of their own.
+const PAINT_HOLD = 0.12; // a slice that ends at the wall shouldn't repaint the bat
+const potSplit = () => pad.baseY - liftRange() / 2;
+function pots() {
+  const k = colorCount(run.depth), top = pad.baseY - liftRange() - 34, mid = potSplit() + pad.h / 2, bot = pad.baseY + pad.h + 6;
+  return [[0, 0, k > 2 ? mid : top, bot], [1, 1, k > 3 ? mid : top, bot], [2, 0, top, mid], [3, 1, top, mid]].slice(0, k)
+    .map(([color, side, y0, y1]) => ({ color, side, y0, y1, upper: color > 1 }));
+}
+function paintBat(dt) {
+  const side = pad.x <= pad.w / 2 + 1 ? 0 : pad.x >= W - pad.w / 2 - 1 ? 1 : -1, up = pad.y < potSplit(), all = pots();
+  const pot = side < 0 ? null : all.find(p => p.side === side && p.upper === up) || all.find(p => p.side === side);
+  if (!pot || pot.color === run.nextCol || !colorsLeft().includes(pot.color)) { pad.paintT = 0; return; }
+  if ((pad.paintT += dt) < PAINT_HOLD) return;
+  run.nextCol = pot.color; pad.paintT = 0; pad.glow = 1;
+  burst(side ? W - 8 : 8, pad.y + 6, MATCH[pot.color], 12, 160); beep(520 + 90 * pot.color, 0.07, 'triangle');
 }
 // Targets sit on a grid of cells. x/y/w/h is always the bounding box; anything
 // that isn't a plain brick or a circle also has its corners in pts (clockwise,
@@ -541,7 +554,7 @@ function paddleHit(b, serve) {
       }
     }
   }
-  if (run.nextCol !== null) { b.color = run.nextCol; run.nextCol = colorAfter(run.nextCol); }
+  if (run.nextCol !== null) b.color = run.nextCol;
   if (serve) run.timerOn = true;
   if (!(hard && lv('clean'))) { if (run.duel) run.duel.used++; else if (!serve) run.hits--; }
   b.hitId = Math.random();
@@ -727,6 +740,7 @@ function update(dt) {
     else pad.y += ((keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0)) * 700 * dt;
     pad.y = clamp(pad.y, pad.baseY - liftRange(), pad.baseY);
   } else pad.y = pad.baseY;
+  if (run.nextCol !== null) paintBat(dt);
   const rawY = (pad.y - pad.lastY) / dt;
   pad.pvy += (rawY - pad.pvy) * Math.min(1, dt * 20);
   // the Lift range is short, so a flick is over in a frame or two: use the peak of the last 100ms
@@ -828,7 +842,6 @@ function update(dt) {
   bricks = bricks.filter(br => !br.dead);
   if (run.duel) { duelPoints(dt); return; }
   balls = balls.filter(b => !b.dead);
-  if (run.nextCol !== null && !colorsLeft().includes(run.nextCol)) run.nextCol = colorAfter(run.nextCol);
 
   if (!breakablesLeft()) { levelClear(); return; }
   if (!balls.length) {
@@ -1025,6 +1038,16 @@ function drawGauge() {
   text('− SLOW', x0 - 8, y + 4, 10, NEED.slow, 'right'); text('FAST +', x0 + w + 8, y + 4, 10, NEED.fast, 'left');
   for (const b of balls) { const x = at(b.speed / baseSpeed()); ctx.fillStyle = '#fff'; rr(x - 2.5, y - 4, 5, 15, 2); ctx.fill(); }
 }
+function drawPots() {
+  const left = colorsLeft();
+  for (const p of pots()) {
+    const live = left.includes(p.color), on = p.color === run.nextCol, w = 14, x = p.side ? W - w : 0;
+    ctx.save(); ctx.globalAlpha = live ? 1 : 0.25; ctx.shadowColor = MATCH[p.color]; ctx.shadowBlur = live && !on ? 14 : 0;
+    ctx.fillStyle = live ? MATCH[p.color] : '#4a5068'; rr(x, p.y0 + 1, w, p.y1 - p.y0 - 2, 4); ctx.fill(); ctx.restore();
+    if (live) drawMark(p.color, x + w / 2, (p.y0 + p.y1) / 2, 5);
+  }
+  if (left.length && !left.includes(run.nextCol)) text('COLOUR DONE · TOUCH A SIDE', W / 2, pad.baseY - liftRange() - 50, 12, '#ffd45f');
+}
 function drawWorld() {
   if (isSpeedLevel(run.depth)) drawGauge();
   // bricks
@@ -1082,6 +1105,7 @@ function drawWorld() {
   else if (pad.preview) drawPath(pad.preview.pts, pad.preview.life / 0.7 * 0.45);
   // Lift band
   if (lv('lift')) { ctx.fillStyle = 'rgba(138,255,160,0.06)'; ctx.fillRect(0, pad.baseY - liftRange(), W, liftRange() + pad.h); }
+  if (run.nextCol !== null) drawPots();
   // bat ghosts
   for (const g of pad.ghosts) { ctx.fillStyle = `rgba(255,111,174,${g.life * 2})`; rr(g.x - pad.w / 2, g.y, pad.w, pad.h, 6); ctx.fill(); }
   // bat
@@ -1189,7 +1213,7 @@ function drawPlay() {
     }
     if (isColorLevel(run.depth)) {
       text('the ball only breaks its own colour', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
-      text('your bat shows the colour it turns next', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
+      text(colorCount(run.depth) > 3 ? 'touch a side to change colour · all 4 corners differ' : colorCount(run.depth) > 2 ? 'touch a side to change colour · go up for the top left one' : 'touch a side with your bat to change colour', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
     }
     if (isSpeedLevel(run.depth)) { // stays up until the serve
       text('+ breaks only to a FAST ball: flick up', W / 2, H / 2 + 98, 12, NEED.fast, 'center', '600');
@@ -1418,7 +1442,7 @@ function botPlay(dt, skill) {
       if (!bounce) {
         bot.seen = time; const over = Math.max(0, b.speed / base - 1); // misses climb steeply once the ball is faster than normal
         bot.err = gauss() * (S.miss + S.missFast * over);
-        const boss = bricks.find(k => k.boss), tgt = boss || pick(bricks.filter(k => k.type !== 'steel' && canBreak(k, run.nextCol, k.need))) || bricks[0];
+        const boss = bricks.find(k => k.boss), tgt = boss || pick(bricks.filter(k => k.type !== 'steel' && canBreak(k, run.nextCol, k.need))) || bricks[0]; bot.paint = null;
         const f = run.duel && run.duel.bat; // in the duel, aim for the corner away from the other bat
         const tx = f ? (f.x < W / 2 ? W - rand(20, 70) : rand(20, 70)) : tgt.x + tgt.w / 2, ty = f ? f.y : tgt.y + tgt.h / 2;
         bot.aim = Math.atan2(tx - x, pad.y - ty) + gauss() * S.angle * (1 + 1.5 * over);
@@ -1436,6 +1460,12 @@ function botPlay(dt, skill) {
     if (t > swing) bot.y = bot.up < 0 ? liftRange() : 0; else bot.y += bot.up * dt;
   } else {
     goal = W / 2 + (bot.x - W / 2) * 0.9; bot.y = 0;
+    if (run.nextCol !== null) { // now and then, or when a colour is finished, go and change paint
+      const left = colorsLeft();
+      if (bot.paint == null || !left.includes(bot.paint)) bot.paint = left.includes(run.nextCol) && Math.random() < 0.6 ? run.nextCol : pick(left);
+      const pot = bot.paint !== run.nextCol && pots().find(p => p.color === bot.paint);
+      if (pot) { goal = pot.side ? W : 0; bot.y = pot.upper ? liftRange() : 0; }
+    }
     // nothing to hit: sidestep boss shots
     const p = pellets.find(p => p.y > pad.y - 140 && p.y < pad.y && Math.abs(p.x + p.vx * (pad.y - p.y) / p.vy - pad.x) < pad.w / 2 + 14);
     if (p) goal = pad.x + (p.x + p.vx * (pad.y - p.y) / p.vy > pad.x ? -90 : 90);
