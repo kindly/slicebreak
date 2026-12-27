@@ -210,11 +210,12 @@ function testStart() {
   const num = (k, lo, hi) => { const n = parseInt(q.get(k), 10); return Number.isNaN(n) ? null : clamp(n, lo, hi); };
   const ab = {};
   for (const k in ABIL) { const n = num(k, 0, ABIL[k].max); if (n !== null) ab[k] = n; }
-  const level = num('level', 1, 999), lives = num('lives', 1, 99), random = q.has('random');
-  return level || lives || random || q.has('bot') || Object.keys(ab).length ? { level: level || 1, lives, random, ab } : null;
+  const rival = num('rival', 1, RIVALS.length), level = num('level', 1, 999), lives = num('lives', 1, 99), random = q.has('random');
+  return level || lives || random || rival || q.has('bot') || Object.keys(ab).length ? { level: level || 1, lives, random, ab, rival } : null;
 }
 function applyTest(t) {
   run.test = true;
+  FOE = RIVALS[(t.rival || RIVAL) - 1];
   if (t.random) for (run.depth = 1; run.depth < t.level; run.depth++) {
     if (run.depth === LIFT_GIFT) run.ab.lift = 1;
     const k = pick(rollChoices(run.depth % 5 === 0));
@@ -231,6 +232,7 @@ function newRun() {
   pad = { x: W / 2, y: H - 52, baseY: H - 52, lastY: H - 52, pvy: 0, w: 80, h: 12, pv: 0, prevX: W / 2, kv: 0,
           shrinkN: 0, shrinkT: 0, frozenT: 0, glow: 0, ghosts: [], hist: [], peak: 0, histY: [], peakY: 0, preview: null };
   const t = testStart();
+  FOE = RIVALS[RIVAL - 1];
   if (t) applyTest(t);
   nextLevel();
 }
@@ -837,7 +839,15 @@ function update(dt) {
 // How it returns depends on your shot: reach an easy one and it smashes, but
 // stretched wide it can only float the ball back, which gives you time to aim.
 const DUEL_TO = 7, DUEL_MAX = 2;
-const FOE = { react: 0.28, hand: 200, quicken: 14, boost: 110, tire: 0.04, home: 110, miss: 3, missFast: 0.006, missBank: 6, smash: 2.1, float: 0.85, reach: 90 };
+const RIVALS = [ // #level=40&rival=1..5 picks one; a normal run uses RIVAL
+  { react: 0.28, hand: 200, quicken: 14, boost: 110, press: 0.05, smash: 2.1, float: 0.85, reach: 90 },
+  { react: 0.25, hand: 220, quicken: 18, boost: 110, press: 0.05, smash: 2.1, float: 1, reach: 130 },
+  { react: 0.22, hand: 240, quicken: 25, boost: 120, press: 0.08, smash: 2.2, float: 1.2, reach: 170 },
+  { react: 0.2, hand: 260, quicken: 30, boost: 130, press: 0.1, smash: 2.3, float: 1.3, reach: 200 },
+  { react: 0.2, hand: 260, quicken: 30, boost: 130, press: 0.12, smash: 2.6, float: 1.4, reach: 230 },
+].map(r => ({ home: 150, miss: 3, missFast: 0.006, missBank: 6, tire: 0.06, ...r }));
+const RIVAL = 3;
+let FOE = RIVALS[RIVAL - 1];
 function newDuel() {
   // the bot powers up to match your abilities: 0 for a handful, 1 for a full set
   const power = clamp((Object.values(run.ab).reduce((a, n) => a + n, 0) - 4) / 20, 0, 1);
@@ -862,7 +872,9 @@ function foeHit(b, serve) {
     if (cost < bestShot) { bestShot = cost; ang = a; }
   }
   const stretch = clamp(Math.abs(f.x - f.from) / FOE.reach, 0, 1);
-  b.speed = base * (serve ? 1 : 0.35 * run.duel.power * (1 - stretch) + FOE.smash + (FOE.float - FOE.smash) * stretch);
+  // it hits harder too as you score, most of all when the ball is easy
+  const pace = FOE.smash + 0.35 * run.duel.power + (FOE.float - FOE.smash - 0.35 * run.duel.power) * stretch;
+  b.speed = base * (serve ? 1.1 : pace + FOE.press * run.duel.you * (1 - 0.5 * stretch));
   if (!serve && stretch < 0.3) { popText(f.x, f.y + 34, 'SMASH', '#ff5f8f', 13); beep(180, 0.1, 'square', 0.05); }
   else if (stretch > 0.8) popText(f.x, f.y + 34, 'STRETCHED', '#8affa0', 12);
   b.vx = Math.sin(ang) * b.speed; b.vy = Math.cos(ang) * b.speed; b.y = f.y + f.h + b.r;
