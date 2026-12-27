@@ -263,7 +263,7 @@ function startLevel() {
   const d = run.depth, hp = bricks.reduce((s, b) => s + (b.type === 'steel' ? 0 : b.hp), 0);
   const f = Math.max(0.75, 1.8 - 0.09 * (d - 1)), g = Math.max(0.55, 1 - 0.045 * (d - 1));
   // colour levels allow more hits, since only one colour counts at a time
-  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(colorCount(d) > 3 ? 3 : 2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : 2) + 3 * lv('stam');
+  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(colorCount(d) > 3 ? 3 : 2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : d === COLOR_TRYOUT ? 8 : 2) + 3 * lv('stam');
   // from depth 20 normal levels keep tightening, to about two thirds by depth 40
   const late = isNormal(d) ? 1 - 0.017 * clamp(d - 20, 0, 20) : 1;
   run.hitsMax = run.hits = Math.ceil(run.hitsMax * late);
@@ -329,6 +329,7 @@ const ROWCOLS = ['#ff5f8f', '#ff8a5f', '#ffc35f', '#c8f05f', '#5ff0a0', '#5fd8f0
 // also has its own mark (dot, ring, square, X) so it doesn't rely on hue alone.
 const MATCH = ['#4fc3ff', '#ff9d3d', '#7dff8a', '#ff7ad9'];
 const isColorLevel = d => d % 5 === 3;
+const COLOR_TRYOUT = 3; // the first one is an easy introduction: 4 blocks, no steel, one colour each side
 const colorCount = d => d < 13 ? 2 : d < 38 ? 3 : 4;
 // Speed levels (depth 12, 17, 22...): some blocks only break to a ball going at
 // least fastAt(), others only to one going at most slowAt(). Both are multiples
@@ -410,10 +411,10 @@ function genLevel(d) {
     for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
     return;
   }
-  const n = speedy ? Math.min(4 + 3 * speedStage(d), 16) : special ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
+  const n = speedy ? Math.min(4 + 3 * speedStage(d), 16) : d === COLOR_TRYOUT ? 4 : special ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = d === COLOR_TRYOUT || Math.random() < 0.6;
   const count = () => bricks.filter(b => b.type !== 'steel').length;
   for (let guard = 0; count() < n && guard < 500; guard++) {
-    const r = Math.random() * ROWS | 0, c = Math.random() * COLS | 0;
+    const r = Math.random() * ROWS | 0, c = Math.random() * (d === COLOR_TRYOUT ? COLS / 2 - 1 : COLS) | 0;
     const t = special ? 'norm' : rollType(d), sh = rollShape(), tilt = rollTilt();
     if (mirror) {
       if (used.has(r * COLS + c) || used.has(r * COLS + COLS - 1 - c)) continue;
@@ -422,12 +423,13 @@ function genLevel(d) {
   }
   if (colored) {
     const k = colorCount(d);
-    bricks.map(b => [Math.random(), b]).sort((a, b) => a[0] - b[0]).forEach(([, b], i) => { b.color = i % k; });
+    if (d === COLOR_TRYOUT) [...bricks].sort((a, b) => a.x - b.x).forEach((b, i) => { b.color = i < bricks.length / 2 ? 0 : 1; });
+    else bricks.map(b => [Math.random(), b]).sort((a, b) => a[0] - b[0]).forEach(([, b], i) => { b.color = i % k; });
   }
   if (speedy) {
     bricks.map(b => [Math.random(), b]).sort((a, b) => a[0] - b[0]).forEach(([, b], i) => { b.need = ['fast', 'slow', 'fast', 'slow', null][i % 5]; });
   }
-  const nSteel = speedy ? Math.min(speedStage(d), 3) : d >= 3 ? Math.min(1 + Math.floor((d - 3) / 2), special ? 3 : 7) : 0;
+  const nSteel = speedy ? Math.min(speedStage(d), 3) : d > COLOR_TRYOUT ? Math.min(1 + Math.floor((d - 3) / 2), special ? 3 : 7) : 0;
   // Steel only shields single-hit bricks, never sits near a multi-hit brick,
   // and two steel blocks are never close enough to form a slot to thread.
   const near = (r, c, test, dr, dc) => bricks.some(b => test(b) && Math.abs(b.row - r) <= dr && Math.abs(b.col - c) <= dc);
@@ -849,7 +851,7 @@ const DUEL_TO = 7, DUEL_MAX = 2;
 // The bot has levels 1 to 10. It starts at RIVAL (or #rival=N) and goes up as
 // you pull ahead (1 level for the first point of lead, then 2 for each one more)
 // and down again when it catches up or leads, so it finds the level that gives you a match.
-const RIVAL = 5, RIVAL_MAX = 10;
+const RIVAL = 6, RIVAL_MAX = 10;
 let rivalStart = RIVAL;
 const rivalLevel = () => { const lead = run.duel.you - run.duel.foe; return clamp(rivalStart + (lead > 0 ? 2 * lead - 1 : lead), 1, RIVAL_MAX); };
 function foe() {
