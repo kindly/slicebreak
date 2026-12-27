@@ -176,7 +176,6 @@ addEventListener('blur', () => { if (state === 'play') paused = true; });
 const ABIL = {
   // hard-slice rewards
   razor:  { name: 'Razor Edge',   max: 3,  w: 3, col: '#5ff5e0', desc: 'Hard slices pierce through 2 bricks.' },
-  twin:   { name: 'Twin Slice',   max: 3,  w: 3, col: '#ffd45f', desc: 'Hard slices split off an extra ball (+1 ball cap).' },
   ember:  { name: 'Ember',        max: 2,  w: 2, col: '#ff8a3d', desc: 'Hard slices ignite the ball. Bricks it breaks explode.' },
   over:   { name: 'Overdrive',    max: 2,  w: 3, col: '#ff6f6f', desc: 'After a hard slice the ball deals +1 damage until it comes back.' },
   clean:  { name: 'Clean Cut',    max: 1,  w: 2, col: '#d0ff6f', desc: 'Hard slices don\'t use up a hit.' },
@@ -195,7 +194,7 @@ const ABIL = {
 };
 
 // ---- State --------------------------------------------------------------
-let state = 'title', paused = false, run, pad, balls, bricks, layout, bolts, pellets, parts, texts, zaps, booms, spawnQ;
+let state = 'title', paused = false, run, pad, balls, bricks, layout, bolts, pellets, parts, texts, zaps, booms;
 let shake = 0, time = 0, banner = 0, netCharges = 0, choices = [], pickT = 0, overT = 0, best = 0;
 let wins = 0;
 try { best = +localStorage.getItem('slicebreak.best') || 0; wins = +localStorage.getItem('slicebreak.wins') || 0; } catch (e) {}
@@ -248,7 +247,7 @@ function nextLevel() {
 // life and restarts the level from its original layout.
 function startLevel() {
   bricks = layout.map(b => ({ ...b }));
-  balls = [newBall()]; bolts = []; pellets = []; parts = []; texts = []; zaps = []; booms = []; spawnQ = [];
+  balls = [newBall()]; bolts = []; pellets = []; parts = []; texts = []; zaps = []; booms = [];
   const d = run.depth, hp = bricks.reduce((s, b) => s + (b.type === 'steel' ? 0 : b.hp), 0);
   const f = Math.max(0.75, 1.8 - 0.09 * (d - 1)), g = Math.max(0.55, 1 - 0.045 * (d - 1));
   // colour levels allow more hits, since only one colour counts at a time
@@ -544,10 +543,6 @@ function paddleHit(b, serve) {
     beep(880, 0.08, 'sawtooth', 0.035);
     if (lv('razor')) b.pierce = 2 * lv('razor');
     if (lv('ember')) b.fire = true;
-    if (lv('twin') && !run.duel && balls.length + spawnQ.length < 1 + lv('twin')) {
-      const a2 = clamp(ang - Math.sign(ang || 1) * 0.6, -MAX_ANGLE, MAX_ANGLE);
-      spawnQ.push({ ...b, trail: [], caught: false, vx: Math.sin(a2) * b.speed, vy: -Math.cos(a2) * b.speed });
-    }
   } else beep(440, 0.05);
   for (let i = 0, n = lv('cannon'); i < n; i++) bolts.push({ x: pad.x + (i - (n - 1) / 2) * 16, y: pad.y - 4, color: b.color, pace: paceOf(b.speed) });
   burst(b.x, pad.y, hard ? '#ff6fae' : '#9fdcff', hard ? 14 : 5, hard ? 220 : 100);
@@ -755,7 +750,6 @@ function update(dt) {
     }
     b.trail.push({ x: b.x, y: b.y }); if (b.trail.length > 24) b.trail.shift();
   }
-  if (spawnQ.length) { balls.push(...spawnQ); spawnQ = []; }
 
   run.clock += wdt; moveBricks();
   // boss
