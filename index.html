@@ -286,7 +286,7 @@ const breakablesLeft = () => bricks.some(b => !b.dead && b.type !== 'steel');
 // Each boss shot takes a step off the bat; at the last step it's gone entirely.
 // One step grows back every SHRINK_BACK seconds without being hit.
 const SHRINK = [1, 0.7, 0.45, 0.2, 0], SHRINK_BACK = 2.5, FREEZE = 0.9;
-const padW = () => Math.max(run.duel ? 12 : 0, 80 * (1 + 0.18 * lv('wide')) * SHRINK[pad.shrinkN] * squeeze());
+const padW = () => 80 * (1 + 0.18 * lv('wide')) * SHRINK[pad.shrinkN];
 const padGone = () => pad.shrinkN >= SHRINK.length - 1;
 const baseSpeed = () => Math.min(340 + run.depth * 6, 460) + 2 * clamp(run.depth - 20, 0, 30);
 // The bounce is a normal mirror reflection (inc = the incoming angle, kept).
@@ -511,11 +511,6 @@ function paddleHit(b, serve) {
   const hard = Math.abs(pv) >= HARD;
   const ang = cutAngle(pv, serve ? 0 : Math.atan2(b.vx, Math.abs(b.vy) || 1));
   // In the duel your bat soaks up most of a smash, so pace has to come from you.
-  // A smash also knocks a step off it (never all of it); it grows back as usual.
-  if (run.duel && b.smash) {
-    b.smash = false; pad.shrinkN = Math.min(pad.shrinkN + 1, 3); pad.shrinkT = SHRINK_BACK;
-    popText(pad.x, pad.y - 26, 'CHIPPED', '#c35fff', 13);
-  }
   if (run.duel && !serve) b.speed = baseSpeed() * (1 + (b.speed / baseSpeed() - 1) * 0.25);
   // Ball speed is kept from hit to hit. Only Lift changes it: bat moving up
   // into the ball speeds it up, bat drawing back slows it.
@@ -855,10 +850,11 @@ function foe() {
   return { react: mix(0.28, 0.1), hand: mix(200, 620), boost: 110, home: mix(120, 260), miss: 3, missFast: 0.006, missBank: 6, tire: 0.03,
            smash: mix(2, 2.7), float: mix(0.85, 1.4), reach: mix(90, 260) };
 }
-// Long rallies squeeze both bats, so a point always ends without a faster ball.
-// Yours goes quicker than the bot's: waiting for its mistake loses, attacking wins.
-const SQUEEZE_FROM = 3;
-const squeeze = (rate = 0.12, least = 0.12) => run && run.duel ? clamp(1 - rate * (run.duel.rally - SQUEEZE_FROM), least, 1) : 1;
+// You get SHOTS hits to win each point. If the bot returns the last one, the
+// point is its: waiting for its mistake loses. Its bat shrinks as a rally goes on.
+const SHOTS = 15;
+const tired = () => clamp(1 - 0.04 * (run.duel.rally - 3), 0.5, 1);
+const shotsLeft = () => Math.max(0, SHOTS - run.duel.rally - (balls.some(b => !b.caught && b.vy < 0) ? 1 : 0));
 function newDuel() {
   // the bot powers up to match your abilities: 0 for a handful, 1 for a full set
   const power = clamp((Object.values(run.ab).reduce((a, n) => a + n, 0) - 4) / 20, 0, 1);
@@ -885,21 +881,20 @@ function foeHit(b, serve) {
   const stretch = clamp(Math.abs(f.x - f.from) / FOE.reach, 0, 1);
   const pace = FOE.smash + 0.35 * run.duel.power + (FOE.float - FOE.smash - 0.35 * run.duel.power) * stretch;
   b.speed = base * (serve ? 1.1 : pace);
-  b.smash = !serve && stretch < 0.3;
   if (!serve && stretch < 0.3) { popText(f.x, f.y + 34, 'SMASH', '#ff5f8f', 13); beep(180, 0.1, 'square', 0.05); }
   else if (stretch > 0.8) popText(f.x, f.y + 34, 'STRETCHED', '#8affa0', 12);
   b.vx = Math.sin(ang) * b.speed; b.vy = Math.cos(ang) * b.speed; b.y = f.y + f.h + b.r;
   if (b.fire) { f.shrinkN = Math.min(f.shrinkN + 1, 2); f.shrinkT = SHRINK_BACK; popText(f.x, f.y + 52, 'BURNT', '#ff8a3d'); }
   if (b.od) { f.stun = 0.15 * b.od; popText(f.x, f.y + 52, 'STAGGERED', '#ff6f6f'); }
   run.duel.rally = serve ? 0 : run.duel.rally + 1;
-  if (run.duel.rally === SQUEEZE_FROM + 1) popText(W / 2, H / 2, 'LONG RALLY: BATS SHRINK', '#ffd76a', 14);
+  if (run.duel.rally >= SHOTS) { b.dead = true; b.out = 'foe'; popText(W / 2, H / 2 - 24, 'OUT OF SHOTS', '#ffd76a', 15); }
   b.fire = false; b.od = 0; b.pierce = 0; f.flash = 1; beep(330, 0.06);
   burst(b.x, f.y + f.h, '#ff5f8f', 6, 110);
 }
 function duelBat(dt) {
   const D = run.duel, f = D.bat, FOE = foe();
   if (f.shrinkN && (f.shrinkT -= dt) <= 0) { f.shrinkN--; f.shrinkT = SHRINK_BACK; }
-  f.w += ((80 + 30 * D.power) * SHRINK[f.shrinkN] * squeeze(0.05, 0.35) - f.w) * Math.min(1, dt * 10);
+  f.w += ((80 + 30 * D.power) * SHRINK[f.shrinkN] * tired() - f.w) * Math.min(1, dt * 10);
   f.flash = Math.max(0, f.flash - dt * 3);
   if ((f.stun = Math.max(0, f.stun - dt)) > 0) return;
   const up = balls.filter(b => !b.caught && b.vy < 0 && b.y > f.y).map(b => ({ b, ...foeLanding(b, f) })).sort((a, c) => a.t - c.t)[0];
@@ -940,6 +935,8 @@ function drawDuel() {
   ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke(); ctx.setLineDash([]);
   text(String(D.foe), W / 2, mid - 62, 84, 'rgba(255,95,143,0.16)');
   text(String(D.you), W / 2, mid + 66, 84, 'rgba(127,209,255,0.16)');
+  const left = shotsLeft();
+  text('SHOTS LEFT ' + left, 14, mid + 16, 11, left <= 5 ? '#ff5f6d' : '#c4cbe8', 'left');
   ctx.save(); ctx.shadowColor = '#ff5f8f'; ctx.shadowBlur = 10 + f.flash * 22;
   rr(f.x - f.w / 2, f.y, f.w, f.h, 6); ctx.fillStyle = f.stun > 0 ? '#6b7499' : '#ff5f8f'; ctx.fill(); ctx.restore();
   if (f.w > 34) text('BOT ' + rivalLevel(), f.x, f.y + f.h / 2 + 1, 9, '#2a0612');
@@ -1089,7 +1086,7 @@ function drawWorld() {
   rr(pad.x - pad.w / 2, pad.y, pad.w, pad.h, 6);
   ctx.fillStyle = spent ? '#3a3f55' : run.nextCol !== null ? MATCH[run.nextCol] : pad.frozenT > 0 ? '#9ff4ff' : pad.shrinkN ? '#c35fff' : hard ? '#ff6fae' : `rgb(${127 + 128 * heat | 0},${209 - 98 * heat | 0},${255 - 81 * heat | 0})`;
   ctx.fill(); ctx.restore();
-  text(spent ? 'NO HITS' : run.duel ? 'YOU' : String(run.hits), pad.x, pad.y + pad.h / 2 + 1, spent ? 8 : 10, spent ? '#8a90a8' : '#0a0b16');
+  text(spent ? 'NO HITS' : String(run.duel ? shotsLeft() : run.hits), pad.x, pad.y + pad.h / 2 + 1, spent ? 8 : 10, spent ? '#8a90a8' : '#0a0b16');
   if (!spent && run.nextCol !== null && pad.w > 50) drawMark(run.nextCol, pad.x - pad.w / 2 + 12, pad.y + pad.h / 2, 3.5);
   }
   // slice meter: grows from the centre toward the direction of motion
@@ -1168,6 +1165,7 @@ function drawPlay() {
     text(run.duel ? 'BEAT THE BOT' : boss ? 'BOSS' : colored ? 'COLOUR MATCH' : speedy ? 'SPEED TEST' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
     text(run.duel ? 'first to ' + DUEL_TO + ' points · bot level ' + rivalLevel() + ' of ' + RIVAL_MAX : run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
     if (run.duel) text('hit it wide for a weak return · straight at it gets smashed', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
+    if (run.duel) text('win each point within ' + SHOTS + ' shots', W / 2, H / 2 + 118, 12, '#ffd45f', 'center', '500');
     else if (boss) text('the faster the ball, the more it hurts', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
     ctx.globalAlpha = 1;
   }
