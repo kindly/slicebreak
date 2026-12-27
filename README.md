@@ -31,6 +31,16 @@ A roguelite brick-breaker where the only thing that matters is how you slice.
 
 With a mouse or trackpad, clicking into the game captures the pointer, so it can't drift off the field and the bat stops at the edges of where it can go. The capture stays on for the ability and game-over screens, which show their own cursor. Press Esc (or switch windows) to get the real cursor back; the game pauses.
 
+## Testing a level
+
+Add a fragment to the URL to start further in. Changing it takes you back to the title screen, so there's no need to reload.
+
+- `#level=12` starts at depth 12, with Lift 1 (you'd always have it by then)
+- `#level=20&random` also gives you random abilities, as if you'd played that far
+- `#level=17&lift=3&cannon=2&lives=9` sets abilities and lives yourself
+
+Ability names: `razor`, `twin`, `ember`, `over`, `clean`, `tcut`, `lift`, `big`, `wide`, `stam`, `clock`, `net`, `chain`, `cannon`, `cross`, `heart`. Test runs don't count towards your best score.
+
 ## Running it
 
 It's a single `index.html` with no dependencies. Open it in a browser.

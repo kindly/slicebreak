@@ -200,10 +200,37 @@ let shake = 0, time = 0, banner = 0, netCharges = 0, choices = [], pickT = 0, ov
 try { best = +localStorage.getItem('slicebreak.best') || 0; } catch (e) {}
 const lv = k => (run && run.ab[k]) || 0;
 
+// Test starts, from the URL fragment: #level=12&lift=2&cannon=1&lives=9
+// Any ability key from ABIL works. "random" picks abilities as if you'd played
+// up to that level. Past depth 4 you get Lift 1 unless you say otherwise.
+// Test runs never count towards the best score.
+function testStart() {
+  const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.hash.slice(1).toLowerCase());
+  const num = (k, lo, hi) => { const n = parseInt(q.get(k), 10); return Number.isNaN(n) ? null : clamp(n, lo, hi); };
+  const ab = {};
+  for (const k in ABIL) { const n = num(k, 0, ABIL[k].max); if (n !== null) ab[k] = n; }
+  const level = num('level', 1, 999), lives = num('lives', 1, 99), random = q.has('random');
+  return level || lives || random || Object.keys(ab).length ? { level: level || 1, lives, random, ab } : null;
+}
+function applyTest(t) {
+  run.test = true;
+  if (t.random) for (run.depth = 1; run.depth < t.level; run.depth++) {
+    if (run.depth === LIFT_GIFT) run.ab.lift = 1;
+    const k = pick(rollChoices(run.depth % 5 === 0));
+    if (k) run.ab[k] = lv(k) + gains[k];
+  } else if (t.level > LIFT_GIFT) run.ab.lift = 1;
+  Object.assign(run.ab, t.ab);
+  for (const k in run.ab) if (!run.ab[k]) delete run.ab[k];
+  run.lives = run.maxLives = t.lives || 2 + lv('heart');
+  run.depth = t.level - 1;
+}
+addEventListener('hashchange', () => { state = 'title'; paused = false; });
 function newRun() {
   run = { depth: 0, lives: 2, maxLives: 2, score: 0, ab: {}, combo: 0 };
   pad = { x: W / 2, y: H - 52, baseY: H - 52, lastY: H - 52, pvy: 0, w: 80, h: 12, pv: 0, prevX: W / 2, kv: 0,
           shrinkN: 0, shrinkT: 0, frozenT: 0, glow: 0, ghosts: [], hist: [], peak: 0, histY: [], peakY: 0, preview: null };
+  const t = testStart();
+  if (t) applyTest(t);
   nextLevel();
 }
 function nextLevel() {
@@ -240,7 +267,7 @@ function failLevel(msg) {
 }
 function gameOver() {
   state = 'over'; overT = 0.8;
-  if (run.score > best) { best = run.score; try { localStorage.setItem('slicebreak.best', best); } catch (e) {} }
+  if (run.score > best && !run.test) { best = run.score; try { localStorage.setItem('slicebreak.best', best); } catch (e) {} }
 }
 const breakablesLeft = () => bricks.some(b => !b.dead && b.type !== 'steel');
 // Each boss shot takes a step off the bat; at the last step it's gone entirely.
@@ -1098,6 +1125,8 @@ function drawTitle() {
   ctx.globalAlpha = 1;
   // bat
   rr(W / 2 - 40, 440, 80, 12, 6); ctx.fillStyle = '#ff6fae'; ctx.fill();
+  const test = testStart();
+  if (test) text('TEST RUN · starts at depth ' + test.level, W / 2, 20, 12, '#ffd45f');
 }
 function drawOver() {
   drawPlay();
@@ -1105,7 +1134,7 @@ function drawOver() {
   text('RUN OVER', W / 2, 200, 40, '#ff5f6d');
   text('reached depth ' + run.depth, W / 2, 250, 14, '#c4cbe8', 'center', '500');
   text(String(run.score), W / 2, 300, 32, '#fff');
-  text(run.score >= best ? 'NEW BEST' : 'BEST ' + best, W / 2, 336, 12, '#ffd45f');
+  text(run.test ? 'TEST RUN' : run.score >= best ? 'NEW BEST' : 'BEST ' + best, W / 2, 336, 12, '#ffd45f');
   const ks = Object.keys(run.ab);
   ks.forEach((k, i) => text(ABIL[k].name + (run.ab[k] > 1 ? ' ×' + run.ab[k] : ''), W / 2, 390 + i * 18, 11, ABIL[k].col, 'center', '500'));
   if (overT <= 0) text(isCoarse ? 'TAP TO TRY AGAIN' : 'CLICK TO TRY AGAIN', W / 2, 600, 14, '#fff');
