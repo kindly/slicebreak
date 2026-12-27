@@ -249,11 +249,11 @@ function startLevel() {
   const d = run.depth, hp = bricks.reduce((s, b) => s + (b.type === 'steel' ? 0 : b.hp), 0);
   const f = Math.max(0.75, 1.8 - 0.09 * (d - 1)), g = Math.max(0.55, 1 - 0.045 * (d - 1));
   // colour levels allow more hits, since only one colour counts at a time
-  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + 2 + 3 * lv('stam');
+  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : 2) + 3 * lv('stam');
   run.nextCol = colorAfter(-1);
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
   if (isColorLevel(d)) run.timeMax = run.time += 10;
-  if (isSpeedLevel(d)) run.timeMax = run.time += 20; // slow balls take their time
+  if (isSpeedLevel(d)) run.timeMax = run.time += Math.max(20, 40 - 10 * speedStage(d)); // slow balls take their time
   run.timerOn = false;
   pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0; pad.histY = []; pad.peakY = 0;
   netCharges = lv('net'); run.combo = 0; banner = 2.2; state = 'play';
@@ -306,13 +306,15 @@ const ROWCOLS = ['#ff5f8f', '#ff8a5f', '#ffc35f', '#c8f05f', '#5ff0a0', '#5fd8f0
 const MATCH = ['#4fc3ff', '#ff9d3d', '#7dff8a', '#ff7ad9'];
 const isColorLevel = d => d % 5 === 3;
 // Speed levels (depth 12, 17, 22...): some blocks only break to a ball going at
-// least fastAt(), others only to one going at most SLOW_AT. Both are multiples
-// of the level's normal ball speed, so Lift is the way to get there.
+// least fastAt(), others only to one going at most slowAt(). Both are multiples
+// of the level's normal ball speed, so Lift is the way to get there. The first
+// is a tryout (4 blocks, wide zones); each one after adds blocks and narrows them.
 const NEED = { fast: '#ff7a3d', slow: '#4fc3ff' };
-const SLOW_AT = 0.75;
 const isSpeedLevel = d => d > 10 && d % 5 === 2;
-const fastAt = () => Math.min(1.5 + 0.15 * (run.depth - 12) / 5, 2.4);
-const paceOf = speed => { const m = speed / baseSpeed(); return m >= fastAt() ? 'fast' : m <= SLOW_AT ? 'slow' : null; };
+const speedStage = d => (d - 12) / 5; // 0 for the first speed level, then 1, 2...
+const fastAt = () => Math.min(1.3 + 0.15 * speedStage(run.depth), 2.4);
+const slowAt = () => Math.max(0.85 - 0.05 * speedStage(run.depth), 0.7);
+const paceOf = speed => { const m = speed / baseSpeed(); return m >= fastAt() ? 'fast' : m <= slowAt() ? 'slow' : null; };
 // Can something of this colour and pace ('fast', 'slow' or null) break br?
 // Balls, bolts, zaps and explosions all go through this.
 const canBreak = (br, color, pace) => (br.color === null || br.color === color) && (!br.need || br.need === pace);
@@ -373,7 +375,7 @@ function genLevel(d) {
     for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
     return;
   }
-  const n = special ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
+  const n = speedy ? Math.min(4 + 3 * speedStage(d), 16) : special ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
   const count = () => bricks.filter(b => b.type !== 'steel').length;
   for (let guard = 0; count() < n && guard < 500; guard++) {
     const r = Math.random() * ROWS | 0, c = Math.random() * COLS | 0;
@@ -390,7 +392,7 @@ function genLevel(d) {
   if (speedy) {
     bricks.map(b => [Math.random(), b]).sort((a, b) => a[0] - b[0]).forEach(([, b], i) => { b.need = ['fast', 'slow', 'fast', 'slow', null][i % 5]; });
   }
-  const nSteel = d >= 3 ? Math.min(1 + Math.floor((d - 3) / 2), special ? 3 : 7) : 0;
+  const nSteel = speedy ? Math.min(speedStage(d), 3) : d >= 3 ? Math.min(1 + Math.floor((d - 3) / 2), special ? 3 : 7) : 0;
   // Steel only shields single-hit bricks, never sits near a multi-hit brick,
   // and two steel blocks are never close enough to form a slot to thread.
   const near = (r, c, test, dr, dc) => bricks.some(b => test(b) && Math.abs(b.row - r) <= dr && Math.abs(b.col - c) <= dc);
@@ -829,7 +831,7 @@ function drawPace(need, x, y, r) { // + needs a fast ball, - a slow one
 // Speed levels: a gauge under the top bar with the slow and fast zones marked.
 function drawGauge() {
   const x0 = 72, w = W - 144, y = TOP + 16, at = m => x0 + w * clamp(Math.log(m / SPEED_MIN) / Math.log(SPEED_MAX / SPEED_MIN), 0, 1);
-  const a = at(SLOW_AT), f = at(fastAt());
+  const a = at(slowAt()), f = at(fastAt());
   ctx.globalAlpha = 0.45;
   ctx.fillStyle = NEED.slow; ctx.fillRect(x0, y, a - x0, 7);
   ctx.fillStyle = '#4a5068'; ctx.fillRect(a, y, f - a, 7);
