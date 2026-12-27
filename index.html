@@ -249,7 +249,7 @@ function startLevel() {
   const d = run.depth, hp = bricks.reduce((s, b) => s + (b.type === 'steel' ? 0 : b.hp), 0);
   const f = Math.max(0.75, 1.8 - 0.09 * (d - 1)), g = Math.max(0.55, 1 - 0.045 * (d - 1));
   // colour levels allow more hits, since only one colour counts at a time
-  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : 2) + 3 * lv('stam');
+  run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(colorCount(d) > 3 ? 3 : 2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : 2) + 3 * lv('stam');
   run.nextCol = colorAfter(-1);
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
   if (isColorLevel(d)) run.timeMax = run.time += colorCount(d) > 3 ? 35 : 10;
