@@ -17,6 +17,8 @@ A roguelite brick-breaker where the only thing that matters is how you slice.
 - Depths 3, 8, 13 and so on are **colour match** levels. The ball only breaks targets of its own colour. It changes colour each time it leaves your bat, and the bat shows which colour comes next. Cannon bolts take the ball's colour, and bolts, zaps and explosions only break matching targets too.
 - Depths 12, 17, 22 and so on are **speed test** levels. Blocks marked + only break to a fast ball and blocks marked − only to a slow ball, so you use Lift to change speed. The ball turns the colour it can break, and a gauge shows its speed.
 - Every 5th level is a boss. The faster the ball hits it, the more damage it does, and each boss needs a faster ball than the last. At normal speed, later bosses barely notice. Bolts, zaps and explosions also get weaker with each boss. Its purple shots each take a chunk off the bat, and enough of them shoot the bat away completely; it grows back a step at a time. From the second boss on, some shots are icy and freeze the bat for a moment.
+- From depth 16 some targets move. From depth 26 some have steel doors that open and close, and you can only damage them while they're open. Hit and time limits also tighten from depth 20.
+- **Depth 40 is the final boss**, a three-phase fight. Beat it and you win the run, with the option to carry on in endless mode.
 - You start with 2 lives. Beating a boss refills them.
 - The reward after a boss is better: Second Wind (a permanent extra life, only offered here) plus two abilities that each jump two levels.
 

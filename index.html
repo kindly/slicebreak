@@ -98,7 +98,7 @@ function lockMouse() {
 }
 // will this click leave us playing? (lock in the click itself: browsers need a user gesture)
 const clickStartsPlay = () => state === 'title' || (state === 'play') || (state === 'over' && overT <= 0) ||
-  (state === 'pick' && cardAt(mouseX, mouseY) >= 0);
+  (state === 'pick' && cardAt(mouseX, mouseY) >= 0) || (state === 'win' && winAt(mouseX, mouseY) >= 0);
 document.addEventListener('pointerlockchange', () => {
   if (locked()) {
     mouseX = pad ? pad.x : W / 2; mouseY = pad ? pad.y : H - 52;
@@ -197,7 +197,8 @@ const ABIL = {
 // ---- State --------------------------------------------------------------
 let state = 'title', paused = false, run, pad, balls, bricks, layout, bolts, pellets, parts, texts, zaps, booms, spawnQ;
 let shake = 0, time = 0, banner = 0, netCharges = 0, choices = [], pickT = 0, overT = 0, best = 0;
-try { best = +localStorage.getItem('slicebreak.best') || 0; } catch (e) {}
+let wins = 0;
+try { best = +localStorage.getItem('slicebreak.best') || 0; wins = +localStorage.getItem('slicebreak.wins') || 0; } catch (e) {}
 const lv = k => (run && run.ab[k]) || 0;
 
 // Test starts, from the URL fragment: #level=12&lift=2&cannon=1&lives=9
@@ -250,6 +251,11 @@ function startLevel() {
   const f = Math.max(0.75, 1.8 - 0.09 * (d - 1)), g = Math.max(0.55, 1 - 0.045 * (d - 1));
   // colour levels allow more hits, since only one colour counts at a time
   run.hitsMax = run.hits = Math.ceil(hp * (isColorLevel(d) ? Math.max(colorCount(d) > 3 ? 3 : 2.2, 3.4 - 0.08 * (d - 1)) : isSpeedLevel(d) ? 2.6 : f)) + (isSpeedLevel(d) ? Math.max(6, 12 - 3 * speedStage(d)) : 2) + 3 * lv('stam');
+  // from depth 20 normal levels keep tightening, to about two thirds by depth 40
+  const late = isNormal(d) ? 1 - 0.017 * clamp(d - 20, 0, 20) : 1;
+  run.hitsMax = run.hits = Math.ceil(run.hitsMax * late);
+  if (d === FINAL) run.hitsMax = run.hits = 48 + 3 * lv('stam');
+  run.clock = 0; moveBricks();
   run.nextCol = colorAfter(-1);
   run.timeMax = run.time = Math.ceil(run.hitsMax * 3.4 * g) + 10 + 10 * lv('clock');
   if (isColorLevel(d)) run.timeMax = run.time += colorCount(d) > 3 ? 35 : 10;
@@ -258,6 +264,9 @@ function startLevel() {
   pad.y = pad.lastY = pad.baseY; padTargetY = pad.baseY; pad.pvy = 0; pad.histY = []; pad.peakY = 0;
   netCharges = lv('net'); run.combo = 0; banner = 2.2; state = 'play';
   if (locked()) { mouseX = pad.x; mouseY = pad.baseY; } // hand the virtual cursor back to the bat
+}
+function moveBricks() {
+  for (const b of bricks) if (b.mv) b.x = b.mv.x0 + b.mv.a * Math.sin(run.clock * b.mv.w + b.mv.ph);
 }
 function failLevel(msg) {
   run.lives--; shake = 12; beep(110, 0.45, 'sawtooth', 0.06);
@@ -275,7 +284,7 @@ const breakablesLeft = () => bricks.some(b => !b.dead && b.type !== 'steel');
 const SHRINK = [1, 0.7, 0.45, 0.2, 0], SHRINK_BACK = 2.5, FREEZE = 0.9;
 const padW = () => 80 * (1 + 0.18 * lv('wide')) * SHRINK[pad.shrinkN];
 const padGone = () => pad.shrinkN >= SHRINK.length - 1;
-const baseSpeed = () => Math.min(340 + run.depth * 6, 460);
+const baseSpeed = () => Math.min(340 + run.depth * 6, 460) + 2 * clamp(run.depth - 20, 0, 30);
 // The bounce is a normal mirror reflection (inc = the incoming angle, kept).
 // A slice then tilts it away from the swipe: swipe right -> bounce tilts left.
 function cutAngle(pv, inc) {
@@ -316,9 +325,18 @@ const speedStage = d => (d - 12) / 5; // 0 for the first speed level, then 1, 2.
 const fastAt = () => Math.min(1.3 + 0.15 * speedStage(run.depth), 2.4);
 const slowAt = () => Math.max(0.85 - 0.05 * speedStage(run.depth), 0.7);
 const paceOf = speed => { const m = speed / baseSpeed(); return m >= fastAt() ? 'fast' : m <= slowAt() ? 'slow' : null; };
+// Late-game twists on normal levels. Movers (from depth 16) slide along their
+// row. Shutters (from 26) open and close: shut, a target can't be damaged.
+const FINAL = 40, MOVE_FROM = 16, SHUT_FROM = 26;
+const isNormal = d => d % 5 && !isColorLevel(d) && !isSpeedLevel(d);
+const moverCount = d => d < MOVE_FROM ? 0 : Math.min(2 + Math.floor((d - MOVE_FROM) / 4), 9);
+const shutCount = d => d < SHUT_FROM ? 0 : Math.min(2 + Math.floor((d - SHUT_FROM) / 3), 8);
+const SHUT_OPEN = 2.2, SHUT_CYCLE = 3.6, SHUT_WARN = 0.5;
+const shutPhase = br => (run.clock + br.shut) % SHUT_CYCLE;
+const isShut = br => br.shut !== null && shutPhase(br) > SHUT_OPEN;
 // Can something of this colour and pace ('fast', 'slow' or null) break br?
 // Balls, bolts, zaps and explosions all go through this.
-const canBreak = (br, color, pace) => (br.color === null || br.color === color) && (!br.need || br.need === pace);
+const canBreak = (br, color, pace) => (br.color === null || br.color === color) && (!br.need || br.need === pace) && !isShut(br);
 const colorsLeft = () => MATCH.map((_, i) => i).filter(i => bricks.some(b => !b.dead && b.color === i));
 // the next colour in the cycle that still has targets
 function colorAfter(c) {
@@ -344,7 +362,7 @@ function mkBrick(r, c, type, shape, tilt) {
     pts = polyPts(shape, tilt);
     w = 2 * Math.max(...pts.map(p => Math.abs(p[0]))); h = 2 * Math.max(...pts.map(p => Math.abs(p[1])));
   }
-  return { x: cx - w / 2, y: cy - h / 2, w, h, type, shape, pts, hp, max: hp, row: r, col: c, color: null, need: null, flash: 0, dead: false };
+  return { x: cx - w / 2, y: cy - h / 2, w, h, type, shape, pts, hp, max: hp, row: r, col: c, color: null, need: null, mv: null, shut: null, flash: 0, dead: false };
 }
 function rollType(d) {
   const r = Math.random();
@@ -370,10 +388,10 @@ function genLevel(d) {
     used.add(r * COLS + c); bricks.push(mkBrick(r, c, t, shape, tilt)); return true;
   };
   if (d % 5 === 0) {
-    const hp = Math.round(5 + 0.8 * d);
-    bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, need: null, t: 0, fireT: 2, flash: 0, dead: false });
+    const final = d === FINAL, hp = final ? 95 : Math.round(5 + 0.8 * d);
+    bricks.push({ x: W / 2 - 70, y: TOP + 60, w: 140, h: 36, hp, max: hp, boss: true, type: 'boss', shape: 'rect', pts: null, color: null, need: null, mv: null, shut: null, final, phase: 1, t: 0, fireT: 2, flash: 0, dead: false });
     for (let c = 0; c < COLS; c += 3) place(3, c, c % 2 ? 'tough' : 'norm', rollShape());
-    for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
+    if (!final) for (const c of [0, 6]) place(5, c, 'steel', rollShape(['circle']));
     return;
   }
   const n = speedy ? Math.min(4 + 3 * speedStage(d), 16) : special ? Math.min(4 + Math.floor(d * 0.6), 16) : Math.min(4 + Math.floor(d * 1.2), 22), mirror = Math.random() < 0.6;
@@ -404,6 +422,21 @@ function genLevel(d) {
     if (near(r, c, b => b.type === 'steel', 2, 4) || near(r, c, b => b.type === 'tough', 2, 2)) continue;
     if (place(r, c, 'steel', rollShape(['circle', 'bar']))) placed++;
   }
+  if (!isNormal(d)) return;
+  const targets = bricks.filter(b => b.type !== 'steel').sort(() => Math.random() - 0.5);
+  let movers = moverCount(d), shuts = shutCount(d);
+  for (const b of targets) {
+    if (!movers) break;
+    // slide over the free cells either side, up to 2 each way, and claim them
+    const free = dir => { let k = 0; while (k < 2 && b.col + dir * (k + 1) >= 0 && b.col + dir * (k + 1) < COLS && !used.has(b.row * COLS + b.col + dir * (k + 1))) k++; return k; };
+    const L = free(-1), R = free(1);
+    if (L + R < 1) continue;
+    for (let k = -L; k <= R; k++) used.add(b.row * COLS + b.col + k);
+    const a = (L + R) / 2 * CW;
+    b.mv = { x0: b.x + (R - L) / 2 * CW, a, w: Math.min(30 + d, 80) / a, ph: Math.random() * 7 };
+    movers--;
+  }
+  for (const b of targets) if (shuts && !b.mv) { b.shut = Math.random() * SHUT_CYCLE; shuts--; }
 }
 
 // ---- Abilities offer ----------------------------------------------------
@@ -427,6 +460,7 @@ function rollChoices(boss) {
   return out;
 }
 function levelClear() {
+  const won = run.depth === FINAL && !run.won;
   run.bonus = run.depth * 100 + run.hits * 50 + Math.ceil(run.time) * 10;
   run.score += run.bonus;
   // beating a boss refills your lives
@@ -435,9 +469,18 @@ function levelClear() {
   run.gift = run.depth === LIFT_GIFT && !lv('lift');
   if (run.gift) run.ab.lift = 1;
   run.bossPick = run.depth % 5 === 0;
-  state = 'pick'; choices = rollChoices(run.bossPick); pickT = run.gift ? 1.2 : 0.5; // long enough not to click past the explainer
+  if (won) winRun();
+  state = won ? 'win' : 'pick'; choices = rollChoices(run.bossPick); pickT = run.gift ? 1.2 : 0.5; // long enough not to click past the explainer
   if (locked()) { mouseX = W / 2; mouseY = cardRect(0).y - 20; } // virtual cursor starts just above the cards
   [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.12, 'triangle', 0.05), i * 80));
+}
+function winRun() {
+  run.won = true;
+  run.winBonus = 10000 + 2000 * run.lives;
+  run.score += run.winBonus;
+  if (run.test) return;
+  best = Math.max(best, run.score); wins++;
+  try { localStorage.setItem('slicebreak.best', best); localStorage.setItem('slicebreak.wins', wins); } catch (e) {}
 }
 function takeChoice(k) {
   if (k === 'heart') { run.lives++; run.maxLives++; }
@@ -567,6 +610,7 @@ function destroyBrick(br, src) {
   if (br.type === 'gold' || mult > 1) popText(cx, cy, '+' + pts, br.type === 'gold' ? '#ffd45f' : '#fff', 12);
   beep(500 + Math.min(run.combo, 20) * 40, 0.05, 'triangle', 0.04);
   if (br.boss) shake = 14;
+  if (br.final) for (const o of bricks) if (!o.dead) { o.dead = true; burst(o.x + o.w / 2, o.y + o.h / 2, brickColor(o), 14, 260); }
   if (br.type === 'bomb') booms.push({ x: cx, y: cy, r: 70, like: br });
   else if (src && src.fire) booms.push({ x: cx, y: cy, r: 40 + 14 * lv('ember'), like: br });
   if (lv('chain') && Math.random() < 0.15 * lv('chain')) {
@@ -700,18 +744,21 @@ function update(dt) {
   }
   if (spawnQ.length) { balls.push(...spawnQ); spawnQ = []; }
 
+  run.clock += wdt; moveBricks();
   // boss
   for (const br of bricks) {
     if (!br.boss || br.dead) continue;
-    br.t += wdt;
+    if (br.final) finalPhase(br);
+    const rage = br.final && br.phase === 3;
+    br.t += wdt * (rage ? 1.6 : 1);
     br.x = W / 2 - br.w / 2 + Math.sin(br.t * (0.7 + run.depth * 0.02)) * (W / 2 - br.w / 2 - 24);
     br.fireT -= wdt;
     if (br.fireT <= 0) {
-      br.fireT = Math.max(0.6, 1.8 - run.depth * 0.04);
+      br.fireT = rage ? 1.2 : br.final ? 0.8 : Math.max(0.6, 1.8 - run.depth * 0.04);
       const sx = br.x + br.w / 2, sy = br.y + br.h, a = Math.atan2(pad.y - sy, pad.x - sx);
       // from the second boss on, some shots freeze the bat instead of shrinking it
       const ice = run.depth >= 10 && Math.random() < Math.min(0.5, 0.2 + (run.depth - 10) * 0.02);
-      pellets.push({ x: sx, y: sy, vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, ice });
+      for (const o of rage ? [-0.3, 0, 0.3] : [0]) pellets.push({ x: sx, y: sy, vx: Math.cos(a + o) * 200, vy: Math.sin(a + o) * 200, ice });
       beep(120, 0.08, 'sawtooth', 0.03);
     }
   }
@@ -769,6 +816,21 @@ function update(dt) {
   }
 }
 
+// The final boss: 1 fights like the others; 2 (two thirds health) opens and
+// shuts behind two sliding steel guards; 3 (one third) drops the armour, moves
+// faster and fires three shots at a time.
+function finalPhase(br) {
+  const phase = br.hp > br.max * 2 / 3 ? 1 : br.hp > br.max / 3 ? 2 : 3;
+  if (phase === br.phase) return;
+  br.phase = phase; shake = 14; beep(70, 0.5, 'sawtooth', 0.07);
+  br.shut = phase === 2 ? SHUT_CYCLE - run.clock % SHUT_CYCLE : null; // starts open
+  popText(W / 2, H / 2, phase === 2 ? 'ARMOUR UP: HIT IT WHILE IT\'S OPEN' : 'ENRAGED', '#ff5fd8', 18);
+  if (phase === 2) for (const s of [-1, 1]) {
+    const g = mkBrick(4, 4, 'steel', 'rect', 0);
+    g.mv = { x0: W / 2 + s * 115 - g.w / 2, a: 90, w: 0.9, ph: s * 1.2 + 2 };
+    bricks.push(g);
+  } else for (const b of bricks) if (b.type === 'steel') { b.dead = true; burst(b.x + b.w / 2, b.y + b.h / 2, '#9aa4b8', 14); }
+}
 function updateFx(dt) {
   parts = parts.filter(p => { p.life -= dt; if (!p.ring) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.96; p.vy = p.vy * 0.96 + 200 * dt; } return p.life > 0; });
   texts = texts.filter(t => { t.life -= dt; t.y -= 30 * dt; return t.life > 0; });
@@ -866,6 +928,15 @@ function drawWorld() {
       ctx.fillStyle = '#ff5fd8'; ctx.beginPath(); ctx.arc(br.x + br.w / 2 + eye, br.y + 18, 6, 0, 7); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(40, TOP + 14, W - 80, 6);
       ctx.fillStyle = '#c35fff'; ctx.fillRect(40, TOP + 14, (W - 80) * br.hp / br.max, 6);
+      if (br.final) { ctx.fillStyle = '#0a0b16'; for (const k of [1, 2]) ctx.fillRect(40 + (W - 80) * k / 3 - 1, TOP + 13, 2, 8); }
+    }
+    if (br.shut !== null) { // steel doors sliding in from both sides, with a warning before they close
+      const p = shutPhase(br), k = p > SHUT_OPEN ? Math.min(1, (SHUT_CYCLE - p) / 0.2) : p > SHUT_OPEN - SHUT_WARN ? 0.7 * (1 - (SHUT_OPEN - p) / SHUT_WARN) : 0;
+      const door = Math.max(0.12, k) * br.w / 2;
+      ctx.save(); shapePath(br, 0); ctx.clip();
+      ctx.fillStyle = '#7d879c'; ctx.fillRect(br.x, br.y, door, br.h); ctx.fillRect(br.x + br.w - door, br.y, door, br.h);
+      if (isShut(br)) { ctx.fillStyle = '#3a4156'; ctx.fillRect(mx - 1, br.y, 2, br.h); }
+      ctx.restore();
     }
   }
   // net
@@ -944,7 +1015,7 @@ function drawHud() {
   ctx.fillStyle = '#0e1020'; ctx.fillRect(0, 0, W, TOP);
   ctx.fillStyle = 'rgba(120,140,255,0.25)'; ctx.fillRect(0, TOP - 1, W, 1);
   ctx.fillStyle = '#9fb0ff'; ctx.fillRect(14, 10, 3, 12); ctx.fillRect(20, 10, 3, 12); // pause button
-  text('DEPTH ' + run.depth, 32, 16, 13, '#9fb0ff', 'left');
+  text('DEPTH ' + run.depth + (run.depth <= FINAL ? '/' + FINAL : ''), 32, 16, 13, '#9fb0ff', 'left');
   text(String(run.score).padStart(7, '0'), W / 2, 16, 15, '#fff');
   // filled = lives left, hollow = lives a boss win will refill
   for (let i = 0; i < Math.min(Math.max(run.lives, run.maxLives), 8); i++) {
@@ -979,12 +1050,17 @@ function drawPlay() {
     ctx.globalAlpha = clamp(banner, 0, 1);
     const boss = run.depth % 5 === 0, colored = isColorLevel(run.depth), speedy = isSpeedLevel(run.depth);
     if (run.msg) text(run.msg + ' · RESTART', W / 2, H / 2, 18, '#ff5f6d');
-    text(boss ? 'BOSS' : colored ? 'COLOUR MATCH' : speedy ? 'SPEED TEST' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
+    text(run.depth === FINAL ? 'FINAL BOSS' : boss ? 'BOSS' : colored ? 'COLOUR MATCH' : speedy ? 'SPEED TEST' : 'DEPTH ' + run.depth, W / 2, H / 2 + 40, 36, boss ? '#c35fff' : '#fff');
     text(run.hitsMax + ' hits · ' + run.timeMax + ' seconds', W / 2, H / 2 + 72, 13, '#c4cbe8', 'center', '500');
     if (boss) text('the faster the ball, the more it hurts', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
     ctx.globalAlpha = 1;
   }
   if (balls.some(b => b.caught && !b.auto)) {
+    if (run.depth === MOVE_FROM) text('NEW: some targets move', W / 2, H / 2 + 104, 13, '#ffd45f', 'center', '600');
+    if (run.depth === SHUT_FROM) {
+      text('NEW: steel doors open and close', W / 2, H / 2 + 104, 13, '#ffd45f', 'center', '600');
+      text('hit those targets while they\'re open', W / 2, H / 2 + 124, 12, '#c4cbe8', 'center', '500');
+    }
     if (isColorLevel(run.depth)) {
       text('the ball only breaks its own colour', W / 2, H / 2 + 98, 12, '#ffd45f', 'center', '500');
       text('your bat shows the colour it turns next', W / 2, H / 2 + 116, 12, '#ffd45f', 'center', '500');
@@ -1122,7 +1198,7 @@ function drawTitle() {
     ['Clear each level before the time or hits run out.', '#ffd45f'],
   ];
   lines.forEach(([s, c], i) => text(s, W / 2, 466 + i * 18, 12, c, 'center', '500'));
-  if (best) text('BEST ' + best, W / 2, 210, 12, '#ffd45f');
+  if (best) text('BEST ' + best + (wins ? ' · WINS ' + wins : ''), W / 2, 210, 12, '#ffd45f');
   ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 4);
   text(isCoarse ? 'TAP TO START' : 'CLICK TO START', W / 2, 618, 16, '#fff');
   ctx.globalAlpha = 1;
@@ -1143,6 +1219,34 @@ function drawOver() {
   if (overT <= 0) text(isCoarse ? 'TAP TO TRY AGAIN' : 'CLICK TO TRY AGAIN', W / 2, 600, 14, '#fff');
 }
 
+const winRect = i => ({ x: 80, y: 480 + i * 62, w: W - 160, h: 50 });
+const winAt = (x, y) => [0, 1].findIndex(i => { const r = winRect(i); return x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h; });
+function updateWin(dt) {
+  pickT -= dt;
+  if (Math.random() < dt * 3) burst(rand(60, W - 60), rand(TOP + 40, 300), pick([...MATCH, '#ffd45f']), 30, 260);
+  if (pickT > 0) return;
+  const i = pickKey ? pickKey - 1 : clicked ? winAt(mouseX, mouseY) : -1;
+  if (i === 0) { state = 'pick'; pickT = 0.5; }
+  else if (i === 1) newRun();
+}
+function drawWin() {
+  drawBackground();
+  for (const p of parts) if (!p.ring) { ctx.globalAlpha = clamp(p.life / p.max * 1.5, 0, 1); ctx.fillStyle = p.col; ctx.fillRect(p.x, p.y, p.size, p.size); }
+  ctx.globalAlpha = 1;
+  text('YOU WIN', W / 2, 110, 54, '#ffd45f');
+  text('the final boss is down', W / 2, 156, 14, '#c4cbe8', 'center', '500');
+  text(String(run.score), W / 2, 212, 34);
+  text('includes ' + run.winBonus + ' for winning with ' + run.lives + (run.lives === 1 ? ' life' : ' lives') + ' left', W / 2, 244, 11, '#9fb0ff', 'center', '500');
+  text(run.test ? 'TEST RUN' : run.score >= best ? 'NEW BEST' : 'BEST ' + best, W / 2, 268, 12, '#ffd45f');
+  Object.keys(run.ab).forEach((k, i) => text(ABIL[k].name + (run.ab[k] > 1 ? ' ×' + run.ab[k] : ''), i % 2 ? W * 0.7 : W * 0.3, 306 + (i >> 1) * 19, 11, ABIL[k].col, 'center', '500'));
+  const hov = winAt(mouseX, mouseY);
+  ['1  KEEP GOING: ENDLESS', '2  NEW RUN'].forEach((t, i) => {
+    const r = winRect(i), on = hov === i;
+    rr(r.x, r.y, r.w, r.h, 8); ctx.fillStyle = on ? '#1b1f3a' : '#12152a'; ctx.fill();
+    ctx.strokeStyle = on ? '#9fb0ff' : '#4a5068'; ctx.lineWidth = on ? 2 : 1; ctx.stroke();
+    text(t, W / 2, r.y + r.h / 2 + 1, 15, on ? '#fff' : '#9fb0ff');
+  });
+}
 // Virtual cursor for menus while the real pointer is captured.
 function drawCursor() {
   const x = mouseX, y = mouseY;
@@ -1157,6 +1261,7 @@ function frame(now) {
   const dt = Math.min(0.033, Math.max(0.001, (now - last) / 1000)); last = now; time += dt;
   if (state === 'play') { if (!paused) { update(dt); updateFx(dt); } }
   else if (state === 'pick') { updatePick(dt); updateFx(dt); }
+  else if (state === 'win') { updateWin(dt); updateFx(dt); }
   else if (state === 'title') { if (clicked) newRun(); }
   else if (state === 'over') { overT -= dt; updateFx(dt); if (clicked && overT <= 0) newRun(); }
 
@@ -1165,6 +1270,7 @@ function frame(now) {
   if (state === 'title') drawTitle();
   else if (state === 'play') drawPlay();
   else if (state === 'pick') drawPick();
+  else if (state === 'win') drawWin();
   else drawOver();
   if (locked() && state !== 'play') drawCursor();
   clicked = false; pickKey = 0;
