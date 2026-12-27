@@ -16,7 +16,7 @@ A roguelite brick-breaker where the only thing that matters is how you slice.
 - Targets come in different shapes, rare at first and common later: bricks, circles, diamonds, triangles and tilted bars. The ball bounces off the real surface, so round and angled targets send it off in new directions.
 - Depths 3, 8, 13 and so on are **colour match** levels. The ball only breaks targets of its own colour. It changes colour each time it leaves your bat, and the bat shows which colour comes next. Cannon bolts take the ball's colour, and bolts, zaps and explosions only break matching targets too.
 - Depths 12, 17, 22 and so on are **speed test** levels. Blocks marked + only break to a fast ball and blocks marked − only to a slow ball, so you use Lift to change speed. The ball turns the colour it can break, and a gauge shows its speed.
-- Every 5th level is a boss. The faster the ball hits it, the more damage it does, and each boss needs a faster ball than the last. At normal speed, later bosses barely notice. Bolts, zaps and explosions also get weaker with each boss. Its purple shots each take a chunk off the bat, and enough of them shoot the bat away completely; it grows back a step at a time. From the second boss on, some shots are icy and freeze the bat for a moment.
+- Every 5th level is a boss. The faster the ball hits it, the more damage it does, and each boss needs a faster ball than the last. At normal speed, later bosses take less. Bolts, zaps and explosions also get weaker with each boss. Its purple shots each take a chunk off the bat, and enough of them shoot the bat away completely; it grows back a step at a time. From the second boss on, some shots are icy and freeze the bat for a moment.
 - From depth 16 some targets move. From depth 26 some have steel doors that open and close, and you can only damage them while they're open. Hit and time limits also tighten from depth 20.
 - **Depth 40 is the final boss**, a three-phase fight. Beat it and you win the run, with the option to carry on in endless mode.
 - You start with 2 lives. Beating a boss refills them.
@@ -40,6 +40,8 @@ Add a fragment to the URL to start further in. Changing it takes you back to the
 - `#level=12` starts at depth 12, with Lift 1 (you'd always have it by then)
 - `#level=20&random` also gives you random abilities, as if you'd played that far
 - `#level=17&lift=3&cannon=2&lives=9` sets abilities and lives yourself
+
+- `#level=40&random&bot` lets a bot play, with human-like reactions and mistakes (`bot=perfect` removes the limits)
 
 Ability names: `razor`, `twin`, `ember`, `over`, `clean`, `tcut`, `lift`, `big`, `wide`, `stam`, `clock`, `net`, `chain`, `cannon`, `cross`, `heart`. Test runs don't count towards your best score.
 
